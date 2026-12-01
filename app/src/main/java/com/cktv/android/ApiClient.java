@@ -148,6 +148,10 @@ final class ApiClient {
             background(() -> Huangguo.detail(id), callback);
             return;
         }
+        if (source.startsWith(AdultCatalog.PREFIX)) {
+            background(() -> AdultCatalog.detail(source, id), callback);
+            return;
+        }
         get(context, "/api/detail?source=" + encode(source) + "&id=" + encode(id), json -> json, callback);
     }
 
@@ -157,7 +161,7 @@ final class ApiClient {
                 + "&source=" + encode(source) + "&page=" + page;
         if (type != null && !type.isEmpty()) path += "&t=" + encode(type);
         if (query != null && !query.trim().isEmpty()) path += "&q=" + encode(query.trim());
-        get(context, path, json -> json, callback);
+        get(context, path, json -> json, callback, () -> AdultCatalog.list(source, type, page, query));
     }
 
     static void huangguoCatalog(Context context, String category, int page,
@@ -194,6 +198,11 @@ final class ApiClient {
     }
 
     private static <T> void get(Context context, String path, Parser<T> parser, Callback<T> callback) {
+        get(context, path, parser, callback, null);
+    }
+
+    private static <T> void get(Context context, String path, Parser<T> parser, Callback<T> callback,
+                                Work<T> missingFallback) {
         String base = baseUrl(context);
         EXECUTOR.execute(() -> {
             HttpURLConnection connection = null;
@@ -201,9 +210,15 @@ final class ApiClient {
                 ensureGate(context, base);
                 connection = open(base + path, "GET");
                 Response response = readResponse(connection);
+                if (response.status == 404 && missingFallback != null) {
+                    T value = missingFallback.run();
+                    MAIN.post(() -> callback.onSuccess(value));
+                    return;
+                }
                 if (response.status < 200 || response.status >= 300) {
                     throw new IOException(errorMessage(response));
                 }
+
                 T value = parser.parse(new JSONObject(response.body));
                 MAIN.post(() -> callback.onSuccess(value));
             } catch (Exception error) {
@@ -215,6 +230,20 @@ final class ApiClient {
         });
     }
 
+    static JSONObject adultProviderJson(String url) throws Exception {
+        HttpURLConnection connection = open(url, "GET");
+        connection.setInstanceFollowRedirects(false);
+        try {
+            Response response = readResponse(connection);
+            if (response.status < 200 || response.status >= 300) {
+                throw new IOException("Adult provider returned HTTP " + response.status);
+            }
+            return parseObject(response.body);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private static void ensureGate(Context context, String base) throws Exception {
         synchronized (GATE_LOCK) {
             if (GATED_HOSTS.contains(base)) return;
@@ -224,6 +253,13 @@ final class ApiClient {
                 status = readResponse(statusConnection);
             } finally {
                 statusConnection.disconnect();
+            }
+            if (status.status == 404) {
+                GATED_HOSTS.add(base);
+                return;
+            }
+            if (status.status < 200 || status.status >= 300) {
+                throw new IOException("CK TV access check failed (HTTP " + status.status + ").");
             }
             JSONObject gate = parseObject(status.body);
             boolean foreign = gate.optBoolean("foreign", false);
@@ -248,8 +284,6 @@ final class ApiClient {
                             ? "Too many password attempts. Try again later."
                             : "CK TV rejected the access password. Check it in Settings.");
                 }
-            } else if (status.status >= 500) {
-                throw new IOException("CK TV access check failed (HTTP " + status.status + ").");
             }
             GATED_HOSTS.add(base);
         }

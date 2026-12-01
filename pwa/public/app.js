@@ -338,7 +338,8 @@ function buildHome() {
 }
 
 function defaultSub(kind) {
-  return ({ movie: '全部', anime: 'tv_animation', documentary: 'tv_documentary', variety: 'show', huangguo: 'ai-duanju', adult: '' })[kind] || 'tv';
+  const defaults = { movie: '全部', anime: 'tv_animation', documentary: 'tv_documentary', variety: 'show', huangguo: 'ai-duanju', adult: '' };
+  return defaults[kind] === undefined ? 'tv' : defaults[kind];
 }
 
 function beginCatalog(kind, label, douban) {

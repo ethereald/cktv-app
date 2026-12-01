@@ -34,11 +34,14 @@ If the LAN IP changes, run `npm run cert` again and reinstall the profile.
 
 ## Notes
 
-- The server relays `/api/*` to CK TV (handling its access gate), proxies HLS streams with the
+- The server relays `/api/*` to CK TV (handling its access gate when present; HTTP 404 means no gate), proxies HLS streams with the
   Referer/Origin headers the Android app sends, and fetches posters directly (some providers use
   self-signed IP hosts). Private/LAN targets are blocked.
 - Settings > Export/Import moves favorites and history between devices.
 - Search is scoped to the current section in 18+專區 and AI黃果; other sections search all sources.
+- If CK TV no longer provides `/api/adult`, the gateway queries its historical provider list directly for
+  18+ browsing, category filters, search (within the selected source), and details. Providers receive the
+  gateway's IP address and search terms. The historical underage-label filter is metadata-based, not verification.
 - AI黃果 is scraped by the gateway itself ([huangguo.js](huangguo.js)), not through CK TV. Current site routes are read on demand from the address portal (`https://huangguo1.com/`, override with `HUANGGUO_PORTAL`), the last working route is reused, and the portal is re-read when every route fails. Catalogs use the site's paginated popularity ranking. Android scrapes the site directly as well.
 - If playback fails, the player searches CK TV for matching titles and tries the same episode from other available providers.
 - After updating the gateway, restart the PWA service so it loads the new playback code.

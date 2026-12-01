@@ -1,6 +1,6 @@
 'use strict';
 const VERSION = 'cktv-v10';
-const SHELL = `${VERSION}-shell`;
+const SHELL = `${VERSION}-shell-v2`;
 const IMAGES = `${VERSION}-images`;
 const DATA = `${VERSION}-data`;
 const SHELL_FILES = [
@@ -18,7 +18,8 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((key) => !key.startsWith(VERSION)).map((key) => caches.delete(key))))
+    .then((keys) => Promise.all(keys.filter((key) => !key.startsWith(VERSION)
+      || (key.startsWith(`${VERSION}-shell`) && key !== SHELL)).map((key) => caches.delete(key))))
     .then(() => self.clients.claim()));
 });
 

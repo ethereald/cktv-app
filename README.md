@@ -35,7 +35,11 @@ with AndroidX Media3.
 
 The default CK TV endpoint is `https://tv.chuankangkk.top`. The default gate
 password is `cknb666`; the app submits it only to the configured site's
-`/api/gate` endpoint when CK TV reports that authentication is required.
+`/api/gate` endpoint when CK TV reports that authentication is required. Sites
+that return HTTP 404 for this endpoint are treated as having no access gate.
+If the 18+ catalog endpoint is absent, the app queries the historical providers
+directly. Providers receive the device's IP address and search terms. The
+historical underage-label filter is metadata-based and does not verify content.
 
 ## Architecture
 

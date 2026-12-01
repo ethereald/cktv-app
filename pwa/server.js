@@ -11,6 +11,7 @@ const dns = require('dns').promises;
 const net = require('net');
 const { Readable } = require('stream');
 const { createClient: createHuangguo, MEDIA_PATH, IMAGE_PATH } = require('./huangguo');
+const { createClient: createAdult, PREFIX: ADULT_PREFIX } = require('./adult');
 
 const ROOT = path.join(__dirname, 'public');
 const CERT_DIR = path.join(__dirname, 'certs');
@@ -117,6 +118,11 @@ async function ensureGate(base, password) {
   const status = await safeFetch(base + '/api/gate', {
     headers: { Accept: 'application/json', 'User-Agent': UA }, timeout: 15000,
   }, base);
+  if (status.status === 404) {
+    gated.add(key);
+    return;
+  }
+  if (!status.ok) throw httpError(502, `CK TV access check failed (HTTP ${status.status}).`);
   let gate;
   try { gate = JSON.parse(await status.text()); } catch (error) { throw httpError(502, 'CK TV returned an invalid response.'); }
   if (gate.foreign && !gate.open) {
@@ -132,8 +138,6 @@ async function ensureGate(base, password) {
         ? 'Too many password attempts. Try again later.'
         : 'CK TV rejected the access password. Check it in Settings.');
     }
-  } else if (status.status >= 500) {
-    throw httpError(502, `CK TV access check failed (HTTP ${status.status}).`);
   }
   gated.add(key);
 }
@@ -169,6 +173,12 @@ async function relay(req, res, url, upstreamPath) {
       await ensureGate(base, password);
       upstream = await request();
     }
+  }
+  if (upstreamPath === '/api/adult' && upstream.status === 404) {
+    const action = params.get('action') || 'list';
+    if (action !== 'list' && action !== 'search') throw httpError(400, 'Unknown adult catalog action');
+    return sendJson(res, 200, await adult.list(params.get('source') || 'zy91md', params.get('t'),
+      params.get('page'), action === 'search' ? params.get('q') : ''));
   }
   const headers = { 'Cache-Control': 'no-store' };
   const type = upstream.headers.get('content-type');
@@ -211,6 +221,14 @@ const huangguo = createHuangguo({
     if (!response.ok) throw httpError(502, `AI黃果 image unavailable (HTTP ${response.status})`);
     return new Uint8Array(await response.arrayBuffer());
   },
+});
+
+const adult = createAdult(async (target) => {
+  const response = await safeFetch(target, {
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' }, timeout: 15000,
+  });
+  if (!response.ok) throw httpError(502, `Adult provider returned HTTP ${response.status}`);
+  return response.json();
 });
 
 async function huangguoApi(res, url) {
@@ -342,6 +360,9 @@ async function handler(req, res) {
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'Access-Control-Max-Age': '86400' }); return res.end(); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method not allowed' });
     if (url.pathname === '/api/huangguo' || url.pathname.startsWith('/api/huangguo/')) return await huangguoApi(res, url);
+    if (url.pathname === '/api/detail' && (url.searchParams.get('source') || '').startsWith(ADULT_PREFIX)) {
+      return sendJson(res, 200, await adult.detail(url.searchParams.get('source'), url.searchParams.get('id')));
+    }
     if (url.pathname.startsWith('/api/')) return await relay(req, res, url, url.pathname);
     if (url.pathname.startsWith('/site/')) return await relay(req, res, url, url.pathname.slice(5));
     if (url.pathname === '/img') return await image(req, res, url);

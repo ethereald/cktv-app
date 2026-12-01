@@ -1,8 +1,10 @@
 // Cloudflare Worker version of the CKTV gateway (same routes as server.js):
 // /api/*, /site/*, /img, /stream, /stream.m3u8. Deploy it, then put its URL in the app's Settings.
 import huangguoCore from '../huangguo.js';
+import adultCore from '../adult.js';
 
 const { createClient: createHuangguo, MEDIA_PATH, IMAGE_PATH } = huangguoCore;
+const { createClient: createAdult, PREFIX: ADULT_PREFIX } = adultCore;
 const DEFAULT_BASE = 'https://tv.chuankangkk.top';
 const DEFAULT_PASS = 'cknb666';
 const UA = 'CKTV-Android/1.0';
@@ -67,6 +69,8 @@ class Session {
   }
   async gate(password) {
     const status = await this.fetch(this.base + '/api/gate', { headers: { Accept: 'application/json', 'User-Agent': UA } });
+    if (status.status === 404) return;
+    if (!status.ok) throw new Error(`CK TV access check failed (HTTP ${status.status}).`);
     let gate = {};
     try { gate = JSON.parse(await status.text()); } catch (e) { throw new Error('CK TV returned an invalid response.'); }
     if (gate.foreign && !gate.open) {
@@ -78,8 +82,10 @@ class Session {
       let result = {};
       try { result = JSON.parse(await auth.text()); } catch (e) { /* rejected below */ }
       if (!auth.ok || !result.open) {
-        const error = new Error('CK TV rejected the access password. Check it in Settings.');
-        error.status = 401;
+        const error = new Error(auth.status === 429
+          ? 'Too many password attempts. Try again later.'
+          : 'CK TV rejected the access password. Check it in Settings.');
+        error.status = auth.status === 429 ? 429 : 401;
         throw error;
       }
     }
@@ -98,6 +104,12 @@ async function relay(request, url, upstreamPath) {
   const upstream = await session.fetch(base + upstreamPath + (query ? '?' + query : ''), {
     headers: { Accept: request.headers.get('accept') || 'application/json', 'User-Agent': UA },
   });
+  if (upstreamPath === '/api/adult' && upstream.status === 404) {
+    const action = params.get('action') || 'list';
+    if (action !== 'list' && action !== 'search') return json(400, { error: 'Unknown adult catalog action' });
+    return json(200, await adult.list(params.get('source') || 'zy91md', params.get('t'),
+      params.get('page'), action === 'search' ? params.get('q') : ''));
+  }
   const headers = { ...CORS, 'Cache-Control': 'no-store' };
   const type = upstream.headers.get('content-type');
   if (type) headers['Content-Type'] = type;
@@ -135,6 +147,14 @@ const huangguo = createHuangguo({
     if (!response.ok) throw new Error(`AI黃果 image unavailable (HTTP ${response.status})`);
     return new Uint8Array(await response.arrayBuffer());
   },
+});
+
+const adult = createAdult(async (target) => {
+  const response = await new Session(DEFAULT_BASE).fetch(target, {
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
+  });
+  if (!response.ok) throw new Error(`Adult provider returned HTTP ${response.status}`);
+  return response.json();
 });
 
 async function huangguoApi(url) {
@@ -214,6 +234,9 @@ export default {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/api/huangguo' || url.pathname.startsWith('/api/huangguo/')) return await huangguoApi(url);
+      if (url.pathname === '/api/detail' && (url.searchParams.get('source') || '').startsWith(ADULT_PREFIX)) {
+        return json(200, await adult.detail(url.searchParams.get('source'), url.searchParams.get('id')));
+      }
       if (url.pathname.startsWith('/api/')) return await relay(request, url, url.pathname);
       if (url.pathname.startsWith('/site/')) return await relay(request, url, url.pathname.slice(5));
       if (url.pathname === '/img') return await image(url);
