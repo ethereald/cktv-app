@@ -30,7 +30,7 @@ test('failed Huangguo playback searches and plays the matching alternative once'
     proxiedStream: (url) => 'proxy:' + url,
     pushView() {}, goBack() {}, toast: (message) => errors.push(message),
     setTimeout() { return 1; }, clearTimeout() {}, setInterval() { return 1; }, clearInterval() {},
-    wantFullscreen: false, keepFullscreen: false,
+    wantFullscreen: false, keepFullscreen: false, pseudoFullscreen: false,
     STALL_TIMEOUT_MS: 30000, PROGRESS_SAVE_MS: 5000,
   };
   vm.createContext(context);

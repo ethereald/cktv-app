@@ -285,6 +285,7 @@ let replaceNextView = false;
 // fullscreen (not the player element) so switching episodes does not drop out of fullscreen.
 let wantFullscreen = true;
 let keepFullscreen = false;
+let pseudoFullscreen = false;
 function pushView(view) {
   views.push(view);
   const state = { depth: views.length };
@@ -900,22 +901,25 @@ function openPlayer(opts) {
   document.body.append(root);
   document.documentElement.style.overflow = 'hidden';
 
-  const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
   const page = document.documentElement;
+  // iPhone Safari cannot fullscreen a page element, so fall back to a CSS "fill the screen" mode.
+  const hasPageFullscreen = !!(page.requestFullscreen || page.webkitRequestFullscreen);
+  const isFullscreen = () => hasPageFullscreen
+    ? !!(document.fullscreenElement || document.webkitFullscreenElement) : pseudoFullscreen;
   function enterFullscreen() {
     if (isFullscreen()) return;
+    if (!hasPageFullscreen) { pseudoFullscreen = true; return; }
     try {
       if (page.requestFullscreen) {
         const result = page.requestFullscreen();
         if (result && result.catch) result.catch(() => {});
-      } else if (page.webkitRequestFullscreen) {
+      } else {
         page.webkitRequestFullscreen();
-      } else if (video.webkitEnterFullscreen) {
-        video.webkitEnterFullscreen();
       }
     } catch (e) { /* needs a user gesture; the button still works */ }
   }
   function exitFullscreen() {
+    if (!hasPageFullscreen) { pseudoFullscreen = false; return; }
     if (!isFullscreen()) return;
     const exit = document.exitFullscreen || document.webkitExitFullscreen;
     if (exit) { const result = exit.call(document); if (result && result.catch) result.catch(() => {}); }
