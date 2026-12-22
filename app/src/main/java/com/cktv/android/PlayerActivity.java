@@ -1,6 +1,7 @@
 package com.cktv.android;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,6 +13,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
@@ -65,6 +67,8 @@ public class PlayerActivity extends Activity {
     private long resumePositionMs;
     private boolean fallbackSearchEnabled;
     private boolean fallbackSearchStarted;
+    private int episodeCount;
+    private boolean switching;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -103,6 +107,7 @@ public class PlayerActivity extends Activity {
         fallbackTitle = getIntent().getStringExtra("title");
         fallbackEpisodeIndex = getIntent().getIntExtra("episode_index", 0);
         resumePositionMs = getIntent().getLongExtra("resume_position_ms", 0);
+        episodeCount = getIntent().getIntExtra("episode_count", 0);
         fallbackSearchEnabled = getIntent().getBooleanExtra(
                 "search_sources_on_failure", false);
         String title = getIntent().getStringExtra("title");
@@ -188,7 +193,7 @@ public class PlayerActivity extends Activity {
                 .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
                 .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
                 .build();
-        playerView.setPlayer(player);
+        playerView.setPlayer(new EpisodeNavigationPlayer(player));
         configureTimeBar();
         showControllerOnTimeBar();
         player.addListener(new Player.Listener() {
@@ -225,6 +230,7 @@ public class PlayerActivity extends Activity {
                     progressHandler.removeCallbacks(progressSaver);
                     LibraryStore.clearPlaybackProgress(
                             PlayerActivity.this, fallbackTitle, fallbackEpisodeIndex);
+                    switchEpisode(fallbackEpisodeIndex + 1);
                 }
             }
         });
@@ -238,6 +244,58 @@ public class PlayerActivity extends Activity {
         if (resumePositionMs > 0) player.seekTo(resumePositionMs);
         player.prepare();
         player.play();
+    }
+
+    private boolean hasNextEpisode() {
+        return fallbackEpisodeIndex + 1 < episodeCount;
+    }
+
+    private boolean hasPreviousEpisode() {
+        return fallbackEpisodeIndex > 0 && episodeCount > 1;
+    }
+
+    // Hands the requested episode back to the detail screen, which resolves its sources and
+    // relaunches this player.
+    private void switchEpisode(int target) {
+        if (switching || target < 0 || target >= episodeCount) return;
+        switching = true;
+        savePlaybackProgress();
+        Intent result = new Intent().putExtra("switch_episode", target);
+        setResult(RESULT_OK, result);
+        finish();
+    }
+
+    /** Exposes the controller's previous/next buttons as episode navigation. */
+    private final class EpisodeNavigationPlayer extends ForwardingPlayer {
+        EpisodeNavigationPlayer(Player wrapped) { super(wrapped); }
+
+        @Override public Player.Commands getAvailableCommands() {
+            return super.getAvailableCommands().buildUpon()
+                    .addIf(Player.COMMAND_SEEK_TO_NEXT, hasNextEpisode())
+                    .addIf(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, hasNextEpisode())
+                    .addIf(Player.COMMAND_SEEK_TO_PREVIOUS, hasPreviousEpisode())
+                    .addIf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, hasPreviousEpisode())
+                    .build();
+        }
+
+        @Override public boolean isCommandAvailable(int command) {
+            return getAvailableCommands().contains(command);
+        }
+
+        @Override public boolean hasNextMediaItem() { return hasNextEpisode(); }
+
+        @Override public boolean hasPreviousMediaItem() { return hasPreviousEpisode(); }
+
+        @Override public void seekToNext() { switchEpisode(fallbackEpisodeIndex + 1); }
+
+        @Override public void seekToNextMediaItem() { seekToNext(); }
+
+        @Override public void seekToPrevious() {
+            if (hasPreviousEpisode()) switchEpisode(fallbackEpisodeIndex - 1);
+            else super.seekToPrevious();
+        }
+
+        @Override public void seekToPreviousMediaItem() { seekToPrevious(); }
     }
 
     private void handlePlaybackFailure(int sourceIndex, String failure) {

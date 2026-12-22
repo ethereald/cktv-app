@@ -28,6 +28,8 @@ import java.util.Locale;
 public class DetailActivity extends Activity {
     private final List<MediaItem> sources = new ArrayList<>();
     private MediaItem selectedItem;
+    private static final int REQUEST_PLAYER = 41;
+    private MediaItem playingItem;
     private LinearLayout page;
     private LinearLayout sourceGrid;
     private GridLayout episodeGrid;
@@ -383,6 +385,7 @@ public class DetailActivity extends Activity {
         if (namedEpisode.contains("$")) {
             episodeLabel = namedEpisode.split("\\$", 2)[0].trim();
         }
+        playingItem = item;
         LibraryStore.addHistory(this, item);
         ArrayList<String> urls = new ArrayList<>();
         ArrayList<String> labels = new ArrayList<>();
@@ -437,7 +440,21 @@ public class DetailActivity extends Activity {
         intent.putExtra("episode_index", episodeIndex);
         intent.putExtra("resume_position_ms", resumePositionMs);
         intent.putExtra("search_sources_on_failure", searchOnFailure);
-        startActivity(intent);
+        intent.putExtra("episode_count", item.episodes.size());
+        startActivityForResult(intent, REQUEST_PLAYER);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PLAYER || resultCode != RESULT_OK || data == null
+                || playingItem == null) {
+            return;
+        }
+        int target = data.getIntExtra("switch_episode", -1);
+        if (target >= 0 && target < playingItem.episodes.size()) {
+            play(playingItem, target, 0);
+        }
     }
 
     private static String sourceLabel(MediaItem item) {
