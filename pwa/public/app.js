@@ -281,6 +281,10 @@ const lib = {
 /* ---------- view stack (maps browser/iOS back gestures to screens) ---------- */
 const views = [];
 let replaceNextView = false;
+// Fullscreen preference: on by default, follows the user's last choice. The whole page goes
+// fullscreen (not the player element) so switching episodes does not drop out of fullscreen.
+let wantFullscreen = true;
+let keepFullscreen = false;
 function pushView(view) {
   views.push(view);
   const state = { depth: views.length };
@@ -802,12 +806,16 @@ function openDetail(startItem, resumeFromHistory) {
     let label = item.episodes.length === 1 ? '正片' : `第 ${String(episode + 1).padStart(2, '0')} 集`;
     if (named.includes('$')) label = named.split('$')[0].trim();
     lib.addHistory(item);
-    const onNext = episode + 1 < item.episodes.length ? () => {
+    const switchTo = (target) => () => {
       const view = views.pop();
+      keepFullscreen = true; // stay in (or out of) fullscreen across the switch
       if (view) view.destroy();
+      keepFullscreen = false;
       replaceNextView = true;
-      play(item, episode + 1, 0);
-    } : undefined;
+      play(item, target, 0);
+    };
+    const onNext = episode + 1 < item.episodes.length ? switchTo(episode + 1) : undefined;
+    const onPrev = episode > 0 ? switchTo(episode - 1) : undefined;
     const candidates = [];
     const add = (url, text, source) => {
       const value = str(url).trim();
@@ -818,7 +826,7 @@ function openDetail(startItem, resumeFromHistory) {
       // Episodes point at the gateway's own playlist endpoint, which resolves a fresh signed stream URL.
       const url = episodeUrl(named);
       add(gw(url.startsWith('/') ? url : '/' + url), sourceLabel(item), item);
-      openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs, searchOnFailure: true, candidates, onNext });
+      openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs, searchOnFailure: true, candidates, onNext, onPrev });
       return;
     }
     add(episodeUrl(named), sourceLabel(item), item);
@@ -828,7 +836,7 @@ function openDetail(startItem, resumeFromHistory) {
       add(episodeUrl(candidate.episodes[episode]), sourceLabel(candidate), candidate);
     }
     openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs,
-      searchOnFailure: true, candidates, onNext });
+      searchOnFailure: true, candidates, onNext, onPrev });
   }
 
   if (preferredUsed) {
@@ -882,26 +890,64 @@ function openPlayer(opts) {
 
   const video = h('video', { playsinline: true, controls: true, preload: 'auto', 'webkit-playsinline': true });
   const fullscreenBtn = h('button', { onclick: toggleFullscreen }, '全螢幕');
+  const prevBtn = h('button', { onclick: () => opts.onPrev && opts.onPrev(), disabled: !opts.onPrev }, '⏮ 上一集');
+  const nextBtn = h('button', { onclick: () => opts.onNext && opts.onNext(), disabled: !opts.onNext }, '下一集 ⏭');
   const bar = h('div', { class: 'bar' }, h('button', { onclick: goBack }, '返回'),
-    h('div', { class: 'title' }, `${opts.title} · ${opts.episodeLabel || ''}`), fullscreenBtn);
+    h('div', { class: 'title' }, `${opts.title} · ${opts.episodeLabel || ''}`), prevBtn, nextBtn, fullscreenBtn);
   const errorEl = h('div', { class: 'err', hidden: true });
   const frame = h('div', { class: 'frame' }, video);
   const root = h('div', { class: 'overlay', id: 'player' }, bar, frame, errorEl);
   document.body.append(root);
   document.documentElement.style.overflow = 'hidden';
 
-  function toggleFullscreen() {
-    const active = document.fullscreenElement || document.webkitFullscreenElement;
-    if (active) {
-      (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-    } else if (frame.requestFullscreen) {
-      frame.requestFullscreen().catch(() => {});
-    } else if (video.webkitEnterFullscreen) {
-      video.webkitEnterFullscreen();
-    } else if (frame.webkitRequestFullscreen) {
-      frame.webkitRequestFullscreen();
-    }
+  const isFullscreen = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const page = document.documentElement;
+  function enterFullscreen() {
+    if (isFullscreen()) return;
+    try {
+      if (page.requestFullscreen) {
+        const result = page.requestFullscreen();
+        if (result && result.catch) result.catch(() => {});
+      } else if (page.webkitRequestFullscreen) {
+        page.webkitRequestFullscreen();
+      } else if (video.webkitEnterFullscreen) {
+        video.webkitEnterFullscreen();
+      }
+    } catch (e) { /* needs a user gesture; the button still works */ }
   }
+  function exitFullscreen() {
+    if (!isFullscreen()) return;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) { const result = exit.call(document); if (result && result.catch) result.catch(() => {}); }
+  }
+  function toggleFullscreen() {
+    wantFullscreen = !isFullscreen();
+    if (wantFullscreen) enterFullscreen(); else exitFullscreen();
+    syncFullscreen();
+  }
+  function syncFullscreen() {
+    const on = isFullscreen();
+    root.classList.toggle('full', on);
+    fullscreenBtn.textContent = on ? '退出全螢幕' : '全螢幕';
+    showBar();
+  }
+  function showBar() {
+    bar.classList.remove('idle');
+    clearTimeout(barTimer);
+    if (isFullscreen()) barTimer = setTimeout(() => { if (!video.paused) bar.classList.add('idle'); }, 3000);
+  }
+  const onFullscreenChange = () => {
+    if (destroyed) return;
+    // Leaving fullscreen by Esc / system gesture is remembered as the new preference.
+    if (!isFullscreen()) wantFullscreen = false;
+    syncFullscreen();
+  };
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+  root.addEventListener('pointermove', showBar);
+  root.addEventListener('pointerdown', showBar);
+  if (wantFullscreen) enterFullscreen();
+  syncFullscreen();
 
   const showError = (message) => { errorEl.textContent = message; errorEl.hidden = false; };
   showError('正在載入影片…');
@@ -1065,6 +1111,9 @@ function openPlayer(opts) {
       document.removeEventListener('visibilitychange', onHide);
       window.removeEventListener('pagehide', saveProgress);
       clearTimeout(barTimer);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+      if (!keepFullscreen) exitFullscreen();
       teardownMedia();
       root.remove();
       document.documentElement.style.overflow = '';

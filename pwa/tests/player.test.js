@@ -12,7 +12,7 @@ test('failed Huangguo playback searches and plays the matching alternative once'
   let searches = 0;
   const errors = [];
   const failed = [];
-  const node = () => ({ append() {}, remove() {}, removeAttribute() {}, load() {}, play() { return Promise.resolve(); },
+  const node = () => ({ addEventListener() {}, classList: { toggle() {}, remove() {} }, append() {}, remove() {}, removeAttribute() {}, load() {}, play() { return Promise.resolve(); },
     canPlayType() { return ''; }, style: {}, hidden: false });
   const context = {
     h(tag) { const result = node(); if (tag === 'video') video = result; return result; },
@@ -30,6 +30,7 @@ test('failed Huangguo playback searches and plays the matching alternative once'
     proxiedStream: (url) => 'proxy:' + url,
     pushView() {}, goBack() {}, toast: (message) => errors.push(message),
     setTimeout() { return 1; }, clearTimeout() {}, setInterval() { return 1; }, clearInterval() {},
+    wantFullscreen: false, keepFullscreen: false,
     STALL_TIMEOUT_MS: 30000, PROGRESS_SAVE_MS: 5000,
   };
   vm.createContext(context);
