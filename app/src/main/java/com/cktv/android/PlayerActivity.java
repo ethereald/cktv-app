@@ -143,7 +143,8 @@ public class PlayerActivity extends Activity {
     private void startPlayback(int sourceIndex, Huangguo.EpisodeSource resolved) {
         int attempt = ++playbackAttempt;
         bufferHandler.removeCallbacksAndMessages(null);
-        String url = playbackUrls.get(sourceIndex);
+        String url = normalizeHuangguoUrl(playbackUrls.get(sourceIndex));
+        playbackUrls.set(sourceIndex, url);
         if (player != null) {
             player.release();
             player = null;
@@ -417,7 +418,19 @@ public class PlayerActivity extends Activity {
     private static String episodeUrl(String episode) {
         if (episode == null) return "";
         String value = episode.trim();
-        return value.contains("$") ? value.split("\\$", 2)[1].trim() : value;
+        return normalizeHuangguoUrl(
+                value.contains("$") ? value.split("\\$", 2)[1].trim() : value);
+    }
+
+    // Gateway-style Huangguo episode paths (from the PWA/gateway) are not valid URLs on their own;
+    // map them back to the native hgep: reference that resolves the stream directly.
+    private static final java.util.regex.Pattern GATEWAY_HUANGGUO = java.util.regex.Pattern.compile(
+            "^(?:https?://[^/]+)?/api/huangguo/media/playlist\\.m3u8\\?id=(\\d+)&ep=(\\d+)");
+
+    static String normalizeHuangguoUrl(String url) {
+        if (url == null) return "";
+        java.util.regex.Matcher match = GATEWAY_HUANGGUO.matcher(url.trim());
+        return match.find() ? Huangguo.EPISODE_PREFIX + match.group(1) + ":" + match.group(2) : url;
     }
 
     private static String normalizeTitle(String title) {
