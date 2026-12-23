@@ -1,6 +1,6 @@
 'use strict';
 const VERSION = 'cktv-v10';
-const SHELL = `${VERSION}-shell-v4`;
+const SHELL = `${VERSION}-shell-v5`;
 const IMAGES = `${VERSION}-images`;
 const DATA = `${VERSION}-data`;
 const SHELL_FILES = [
