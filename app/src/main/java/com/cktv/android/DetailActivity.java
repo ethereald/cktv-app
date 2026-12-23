@@ -354,6 +354,13 @@ public class DetailActivity extends Activity {
         play(item, episode, 0);
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Playback may have moved on to another episode inside the player; refresh "continue".
+        if (playingItem != null && continueButton != null) refreshContinueButton(playingItem);
+    }
+
     private void refreshContinueButton(MediaItem item) {
         LibraryStore.Progress progress = LibraryStore.playbackProgress(this, item.title);
         if (progress == null || progress.episodeIndex >= item.episodes.size()) {

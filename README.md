@@ -202,15 +202,15 @@ The script runs `clean`, `assembleDebug`, and `lintDebug`, then renames the
 debug APK using the app version:
 
 ```text
-app\build\outputs\apk\debug\CKTV-Android-TV-v2.6.0.apk
+app\build\outputs\apk\debug\CKTV-Android-TV-v2.6.1.apk
 ```
 
 Current app metadata:
 
 - App label: `CKTV Android TV`
 - Application ID: `com.cktv.android`
-- Version name: `2.6.0`
-- Version code: `21`
+- Version name: `2.6.1`
+- Version code: `22`
 - Minimum Android API: `24`
 - Target / compile SDK: `35`
 

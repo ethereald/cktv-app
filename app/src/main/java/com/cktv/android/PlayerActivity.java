@@ -293,6 +293,7 @@ public class PlayerActivity extends Activity {
         final ArrayList<String> urls = new ArrayList<>();
         final ArrayList<String> labels = new ArrayList<>();
         final ArrayList<String> items = new ArrayList<>();
+        String firstOriginal = "";
     }
 
     private Candidates candidatesFor(int episode) {
@@ -346,6 +347,7 @@ public class PlayerActivity extends Activity {
             ApiClient.huangguoEpisode(url, new ApiClient.Callback<Huangguo.EpisodeSource>() {
                 @Override public void onSuccess(Huangguo.EpisodeSource direct) {
                     if (token != preloadToken || isFinishing() || isDestroyed()) return;
+                    candidates.firstOriginal = url;
                     candidates.urls.set(0, direct.url);
                     startPreload(target, candidates, direct, token);
                 }
@@ -387,6 +389,26 @@ public class PlayerActivity extends Activity {
         prePlayer = null;
         preEpisode = -1;
         preCandidates = null;
+    }
+
+    // Safety net: a pre-buffered player that never draws its first frame (audio and the clock
+    // run but the picture stays on the previous episode on some decoders) is rebuilt from scratch.
+    private void watchFirstFrame(ExoPlayer exo, int attempt, String originalUrl) {
+        final boolean[] rendered = {false};
+        exo.addListener(new Player.Listener() {
+            @Override public void onRenderedFirstFrame() { rendered[0] = true; }
+        });
+        progressHandler.postDelayed(() -> {
+            if (attempt != playbackAttempt || player != exo || rendered[0] || isFinishing()
+                    || exo.getPlaybackState() != Player.STATE_READY
+                    || !exo.getCurrentTracks().isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO)) {
+                return;
+            }
+            Log.w(TAG, "Pre-buffered player drew no frame; restarting episode.");
+            resumePositionMs = exo.getCurrentPosition();
+            if (originalUrl != null && !originalUrl.isEmpty()) playbackUrls.set(0, originalUrl);
+            startPlayback(0);
+        }, 4000);
     }
 
     /** Plays another episode in place, using the pre-buffered player when it is ready. */
@@ -439,6 +461,7 @@ public class PlayerActivity extends Activity {
         if (adopted != null) {
             if (player != null) player.release();
             player = adopted;
+            watchFirstFrame(adopted, attempt, candidates.firstOriginal);
             beginPlayback(adopted, attempt, 0, playbackUrls.get(0), false);
         } else {
             startPlayback(0);
