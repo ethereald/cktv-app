@@ -817,6 +817,12 @@ function openDetail(startItem, resumeFromHistory) {
     };
     const onNext = episode + 1 < item.episodes.length ? switchTo(episode + 1) : undefined;
     const onPrev = episode > 0 ? switchTo(episode - 1) : undefined;
+    // First stream URL of the following episode, warmed shortly before the current one ends.
+    const warmNext = episode + 1 < item.episodes.length ? () => {
+      const url = episodeUrl(item.episodes[episode + 1]);
+      if (!url) return [];
+      return [item.source === 'huangguo' ? gw(url.startsWith('/') ? url : '/' + url) : url];
+    } : undefined;
     const candidates = [];
     const add = (url, text, source) => {
       const value = str(url).trim();
@@ -827,7 +833,7 @@ function openDetail(startItem, resumeFromHistory) {
       // Episodes point at the gateway's own playlist endpoint, which resolves a fresh signed stream URL.
       const url = episodeUrl(named);
       add(gw(url.startsWith('/') ? url : '/' + url), sourceLabel(item), item);
-      openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs, searchOnFailure: true, candidates, onNext, onPrev });
+      openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs, searchOnFailure: true, candidates, onNext, onPrev, warmNext });
       return;
     }
     add(episodeUrl(named), sourceLabel(item), item);
@@ -837,7 +843,7 @@ function openDetail(startItem, resumeFromHistory) {
       add(episodeUrl(candidate.episodes[episode]), sourceLabel(candidate), candidate);
     }
     openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs,
-      searchOnFailure: true, candidates, onNext, onPrev });
+      searchOnFailure: true, candidates, onNext, onPrev, warmNext });
   }
 
   if (preferredUsed) {
@@ -961,7 +967,19 @@ function openPlayer(opts) {
     const duration = video.duration;
     if (video.readyState < 3 || !Number.isFinite(duration)) return;
     lib.saveProgress(opts.title, opts.episodeIndex, video.currentTime * 1000, duration * 1000);
+    warmNextEpisode(duration);
   };
+  // Pre-resolve the next episode (gateway lookup, DNS/TLS, manifest) so the switch starts faster.
+  let warmed = false;
+  function warmNextEpisode(duration) {
+    if (warmed || !opts.warmNext || duration - video.currentTime > 90) return;
+    warmed = true;
+    for (const raw of opts.warmNext()) {
+      const url = raw.startsWith('//') ? 'https:' + raw : raw;
+      const target = /^https?:/i.test(url) && needsProxyFirst(url) ? proxiedStream(url) : url;
+      try { fetch(target, { mode: 'no-cors', credentials: 'omit' }).catch(() => {}); } catch (e) { /* best effort */ }
+    }
+  }
   const onHide = () => { if (document.visibilityState === 'hidden') saveProgress(); };
   document.addEventListener('visibilitychange', onHide);
   window.addEventListener('pagehide', saveProgress);

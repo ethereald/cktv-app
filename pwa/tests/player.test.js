@@ -14,7 +14,7 @@ test('failed Huangguo playback searches and plays the matching alternative once'
   const failed = [];
   const node = () => ({ addEventListener() {}, classList: { toggle() {}, remove() {} }, append() {}, remove() {}, removeAttribute() {}, load() {}, play() { return Promise.resolve(); },
     canPlayType() { return ''; }, style: {}, hidden: false });
-  const context = {
+  const context = { fetch() { return Promise.resolve(); },
     h(tag) { const result = node(); if (tag === 'video') video = result; return result; },
     document: { body: node(), documentElement: node(), addEventListener() {}, removeEventListener() {} },
     window: { addEventListener() {}, removeEventListener() {} },

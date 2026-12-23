@@ -441,6 +441,15 @@ public class DetailActivity extends Activity {
         intent.putExtra("resume_position_ms", resumePositionMs);
         intent.putExtra("search_sources_on_failure", searchOnFailure);
         intent.putExtra("episode_count", item.episodes.size());
+        // Let the player resolve and pre-buffer other episodes without returning here.
+        ArrayList<String> episodeItems = new ArrayList<>();
+        episodeItems.add(item.toJson().toString());
+        for (MediaItem candidate : sources) {
+            if (!candidate.identity().equals(item.identity())) {
+                episodeItems.add(candidate.toJson().toString());
+            }
+        }
+        intent.putStringArrayListExtra("episode_items", episodeItems);
         startActivityForResult(intent, REQUEST_PLAYER);
     }
 

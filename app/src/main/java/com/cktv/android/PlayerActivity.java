@@ -52,6 +52,7 @@ public class PlayerActivity extends Activity {
     private final Runnable progressSaver = new Runnable() {
         @Override public void run() {
             savePlaybackProgress();
+            maybePreloadNext();
             if (player != null && player.getPlaybackState() == Player.STATE_READY) {
                 progressHandler.postDelayed(this, PROGRESS_SAVE_INTERVAL_MS);
             }
@@ -67,6 +68,13 @@ public class PlayerActivity extends Activity {
     private long resumePositionMs;
     private boolean fallbackSearchEnabled;
     private boolean fallbackSearchStarted;
+    private static final long PRELOAD_LEAD_MS = 90_000;
+    private final ArrayList<MediaItem> episodeSources = new ArrayList<>();
+    private ExoPlayer prePlayer;
+    private Candidates preCandidates;
+    private int preEpisode = -1;
+    private int preloadToken;
+    private boolean preloadStarted;
     private int episodeCount;
     private boolean switching;
 
@@ -108,6 +116,16 @@ public class PlayerActivity extends Activity {
         fallbackEpisodeIndex = getIntent().getIntExtra("episode_index", 0);
         resumePositionMs = getIntent().getLongExtra("resume_position_ms", 0);
         episodeCount = getIntent().getIntExtra("episode_count", 0);
+        ArrayList<String> episodeItems = getIntent().getStringArrayListExtra("episode_items");
+        if (episodeItems != null) {
+            for (String json : episodeItems) {
+                try {
+                    episodeSources.add(MediaItem.fromJson(new JSONObject(json)));
+                } catch (Exception error) {
+                    Log.w(TAG, "Could not read episode source data.", error);
+                }
+            }
+        }
         fallbackSearchEnabled = getIntent().getBooleanExtra(
                 "search_sources_on_failure", false);
         String title = getIntent().getStringExtra("title");
@@ -171,6 +189,11 @@ public class PlayerActivity extends Activity {
             });
             return;
         }
+        player = buildExo(resolved);
+        beginPlayback(player, attempt, sourceIndex, url, true);
+    }
+
+    private ExoPlayer buildExo(Huangguo.EpisodeSource resolved) {
         String siteOrigin = resolved == null ? ApiClient.baseUrl(this) : resolved.origin;
         // Match the cross-origin request headers sent by CK TV's browser HLS player.
         Map<String, String> requestHeaders = new HashMap<>();
@@ -188,15 +211,29 @@ public class PlayerActivity extends Activity {
                 .setReadTimeoutMs(30000)
                 .setAllowCrossProtocolRedirects(true)
                 .setDefaultRequestProperties(Collections.unmodifiableMap(requestHeaders));
-        player = new ExoPlayer.Builder(this)
+        return new ExoPlayer.Builder(this)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSource))
                 .setSeekBackIncrementMs(SEEK_INCREMENT_MS)
                 .setSeekForwardIncrementMs(SEEK_INCREMENT_MS)
                 .build();
-        playerView.setPlayer(new EpisodeNavigationPlayer(player));
+    }
+
+    private static androidx.media3.common.MediaItem mediaFor(String url) {
+        androidx.media3.common.MediaItem.Builder media =
+                new androidx.media3.common.MediaItem.Builder().setUri(Uri.parse(url.trim()));
+        if (url.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+            media.setMimeType(MimeTypes.APPLICATION_M3U8);
+        }
+        return media.build();
+    }
+
+    /** Shows {@code exo} and starts it. A pre-buffered player is already prepared (prepare=false). */
+    private void beginPlayback(ExoPlayer exo, int attempt, int sourceIndex, String url,
+                               boolean prepare) {
+        playerView.setPlayer(new EpisodeNavigationPlayer(exo));
         configureTimeBar();
         showControllerOnTimeBar();
-        player.addListener(new Player.Listener() {
+        exo.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException error) {
                 if (attempt != playbackAttempt || isFinishing()) return;
                 String failure = playbackFailure(error, url);
@@ -205,45 +242,207 @@ public class PlayerActivity extends Activity {
             }
 
             @Override public void onPlaybackStateChanged(int playbackState) {
-                if (attempt != playbackAttempt) return;
-                bufferHandler.removeCallbacksAndMessages(null);
-                if (playbackState == Player.STATE_BUFFERING) {
-                    bufferHandler.postDelayed(() -> {
-                        if (attempt == playbackAttempt && player != null
-                                && player.getPlaybackState() == Player.STATE_BUFFERING
-                                && player.getPlayWhenReady()) {
-                            Log.w(TAG, "Playback buffering timed out.");
-                            handlePlaybackFailure(sourceIndex, "播放失敗：連線逾時");
-                        }
-                    }, BUFFER_TIMEOUT_MS);
-                }
-                if (attempt == playbackAttempt && playbackState == Player.STATE_READY) {
-                    errorView.setVisibility(View.GONE);
-                    rememberSuccessfulSource(sourceIndex);
-                    if (resumePositionMs <= 0) {
-                        LibraryStore.clearPlaybackProgress(
-                                PlayerActivity.this, fallbackTitle, fallbackEpisodeIndex);
-                    }
-                    progressHandler.removeCallbacks(progressSaver);
-                    progressHandler.postDelayed(progressSaver, PROGRESS_SAVE_INTERVAL_MS);
-                } else if (attempt == playbackAttempt && playbackState == Player.STATE_ENDED) {
-                    progressHandler.removeCallbacks(progressSaver);
-                    LibraryStore.clearPlaybackProgress(
-                            PlayerActivity.this, fallbackTitle, fallbackEpisodeIndex);
-                    switchEpisode(fallbackEpisodeIndex + 1);
-                }
+                handlePlaybackState(attempt, sourceIndex, playbackState);
             }
         });
-        Uri uri = Uri.parse(url.trim());
-        androidx.media3.common.MediaItem.Builder media =
-                new androidx.media3.common.MediaItem.Builder().setUri(uri);
-        if (url.toLowerCase(java.util.Locale.ROOT).contains(".m3u8")) {
-            media.setMimeType(MimeTypes.APPLICATION_M3U8);
+        if (prepare) {
+            exo.setMediaItem(mediaFor(url));
+            if (resumePositionMs > 0) exo.seekTo(resumePositionMs);
+            exo.prepare();
         }
-        player.setMediaItem(media.build());
-        if (resumePositionMs > 0) player.seekTo(resumePositionMs);
-        player.prepare();
-        player.play();
+        exo.play();
+        if (!prepare) handlePlaybackState(attempt, sourceIndex, exo.getPlaybackState());
+    }
+
+    private void handlePlaybackState(int attempt, int sourceIndex, int playbackState) {
+        if (attempt != playbackAttempt) return;
+        bufferHandler.removeCallbacksAndMessages(null);
+        if (playbackState == Player.STATE_BUFFERING) {
+            bufferHandler.postDelayed(() -> {
+                if (attempt == playbackAttempt && player != null
+                        && player.getPlaybackState() == Player.STATE_BUFFERING
+                        && player.getPlayWhenReady()) {
+                    Log.w(TAG, "Playback buffering timed out.");
+                    handlePlaybackFailure(sourceIndex, "播放失敗：連線逾時");
+                }
+            }, BUFFER_TIMEOUT_MS);
+        }
+        if (playbackState == Player.STATE_READY) {
+            errorView.setVisibility(View.GONE);
+            rememberSuccessfulSource(sourceIndex);
+            if (resumePositionMs <= 0) {
+                LibraryStore.clearPlaybackProgress(
+                        PlayerActivity.this, fallbackTitle, fallbackEpisodeIndex);
+            }
+            progressHandler.removeCallbacks(progressSaver);
+            progressHandler.postDelayed(progressSaver, PROGRESS_SAVE_INTERVAL_MS);
+        } else if (playbackState == Player.STATE_ENDED) {
+            progressHandler.removeCallbacks(progressSaver);
+            LibraryStore.clearPlaybackProgress(
+                    PlayerActivity.this, fallbackTitle, fallbackEpisodeIndex);
+            if (hasNextEpisode()) {
+                int target = fallbackEpisodeIndex + 1;
+                progressHandler.post(() -> advanceTo(target));
+            }
+        }
+    }
+
+    // ---- Episode switching and next-episode pre-buffering ----
+
+    private static final class Candidates {
+        final ArrayList<String> urls = new ArrayList<>();
+        final ArrayList<String> labels = new ArrayList<>();
+        final ArrayList<String> items = new ArrayList<>();
+    }
+
+    private Candidates candidatesFor(int episode) {
+        Candidates result = new Candidates();
+        if (episodeSources.isEmpty()) return result;
+        String titleKey = normalizeTitle(episodeSources.get(0).title);
+        for (int i = 0; i < episodeSources.size(); i++) {
+            MediaItem source = episodeSources.get(i);
+            if (episode < 0 || episode >= source.episodes.size()) continue;
+            if (i > 0 && ("huangguo".equals(source.source)
+                    || !titleKey.equals(normalizeTitle(source.title)))) {
+                continue;
+            }
+            String url = episodeUrl(source.episodes.get(episode));
+            if (url.isEmpty() || result.urls.contains(url)) continue;
+            String name = source.sourceName.isEmpty() ? source.source : source.sourceName;
+            result.urls.add(url);
+            result.labels.add(name == null || name.trim().isEmpty() ? "其他片源" : name.trim());
+            result.items.add(source.toJson().toString());
+        }
+        return result;
+    }
+
+    private String episodeLabelFor(int episode) {
+        if (episodeSources.isEmpty()) return "";
+        MediaItem primary = episodeSources.get(0);
+        if (episode < 0 || episode >= primary.episodes.size()) return "";
+        String named = primary.episodes.get(episode);
+        if (named.contains("$")) return named.split("\\$", 2)[0].trim();
+        return primary.episodes.size() == 1 ? "正片"
+                : String.format(Locale.ROOT, "第 %02d 集", episode + 1);
+    }
+
+    private void maybePreloadNext() {
+        if (!hasNextEpisode() || preloadStarted || preEpisode >= 0 || player == null
+                || episodeSources.isEmpty()) {
+            return;
+        }
+        long duration = player.getDuration();
+        if (duration == androidx.media3.common.C.TIME_UNSET || duration <= 0
+                || duration - player.getCurrentPosition() > PRELOAD_LEAD_MS) {
+            return;
+        }
+        int target = fallbackEpisodeIndex + 1;
+        Candidates candidates = candidatesFor(target);
+        if (candidates.urls.isEmpty()) return;
+        preloadStarted = true;
+        int token = ++preloadToken;
+        String url = candidates.urls.get(0);
+        if (url.startsWith(Huangguo.EPISODE_PREFIX)) {
+            ApiClient.huangguoEpisode(url, new ApiClient.Callback<Huangguo.EpisodeSource>() {
+                @Override public void onSuccess(Huangguo.EpisodeSource direct) {
+                    if (token != preloadToken || isFinishing() || isDestroyed()) return;
+                    candidates.urls.set(0, direct.url);
+                    startPreload(target, candidates, direct, token);
+                }
+
+                @Override public void onError(String message) {
+                    Log.w(TAG, "Next-episode pre-resolve failed: " + message);
+                }
+            });
+        } else {
+            startPreload(target, candidates, null, token);
+        }
+    }
+
+    private void startPreload(int target, Candidates candidates,
+                              Huangguo.EpisodeSource resolved, int token) {
+        ExoPlayer exo = buildExo(resolved);
+        exo.addListener(new Player.Listener() {
+            @Override public void onPlayerError(PlaybackException error) {
+                Log.w(TAG, "Next-episode pre-buffer failed.", error);
+                if (token == preloadToken && prePlayer == exo) {
+                    prePlayer = null;
+                    preEpisode = -1;
+                }
+                exo.release();
+            }
+        });
+        exo.setMediaItem(mediaFor(candidates.urls.get(0)));
+        exo.setPlayWhenReady(false);
+        exo.prepare();
+        prePlayer = exo;
+        preEpisode = target;
+        preCandidates = candidates;
+    }
+
+    private void releasePreload() {
+        preloadToken++;
+        preloadStarted = false;
+        if (prePlayer != null) prePlayer.release();
+        prePlayer = null;
+        preEpisode = -1;
+        preCandidates = null;
+    }
+
+    /** Plays another episode in place, using the pre-buffered player when it is ready. */
+    private void advanceTo(int target) {
+        if (switching || isFinishing() || isDestroyed()) return;
+        if (target < 0 || target >= episodeCount) return;
+        boolean adopt = preEpisode == target && prePlayer != null && preCandidates != null;
+        Candidates candidates = adopt ? preCandidates : candidatesFor(target);
+        if (candidates.urls.isEmpty()) {
+            // No source data available here; fall back to the detail screen.
+            releasePreload();
+            switchEpisode(target);
+            return;
+        }
+        if (!adopt) savePlaybackProgress();
+        ExoPlayer adopted = adopt ? prePlayer : null;
+        prePlayer = null;
+        preEpisode = -1;
+        preCandidates = null;
+        preloadStarted = false;
+        preloadToken++;
+        releasePreload();
+        progressHandler.removeCallbacks(progressSaver);
+        bufferHandler.removeCallbacksAndMessages(null);
+        int attempt = ++playbackAttempt;
+        playbackUrls.clear();
+        sourceLabels.clear();
+        sourceItems.clear();
+        fallbackIndexes.clear();
+        attemptedProviders.clear();
+        fallbackCandidates.clear();
+        playbackUrls.addAll(candidates.urls);
+        sourceLabels.addAll(candidates.labels);
+        sourceItems.addAll(candidates.items);
+        for (int i = 0; i < playbackUrls.size(); i++) fallbackIndexes.add(-1);
+        for (String json : sourceItems) {
+            try {
+                String source = MediaItem.fromJson(new JSONObject(json)).source;
+                if (!source.isEmpty()) attemptedProviders.add(source);
+            } catch (Exception error) {
+                Log.w(TAG, "Could not read playback source metadata.", error);
+            }
+        }
+        fallbackSearchStarted = false;
+        lastPlaybackFailure = "";
+        fallbackEpisodeIndex = target;
+        resumePositionMs = 0;
+        setTitle(fallbackTitle + " · " + episodeLabelFor(target));
+        if (!episodeSources.isEmpty()) LibraryStore.addHistory(this, episodeSources.get(0));
+        if (adopted != null) {
+            if (player != null) player.release();
+            player = adopted;
+            beginPlayback(adopted, attempt, 0, playbackUrls.get(0), false);
+        } else {
+            startPlayback(0);
+        }
     }
 
     private boolean hasNextEpisode() {
@@ -286,12 +485,12 @@ public class PlayerActivity extends Activity {
 
         @Override public boolean hasPreviousMediaItem() { return hasPreviousEpisode(); }
 
-        @Override public void seekToNext() { switchEpisode(fallbackEpisodeIndex + 1); }
+        @Override public void seekToNext() { progressHandler.post(() -> advanceTo(fallbackEpisodeIndex + 1)); }
 
         @Override public void seekToNextMediaItem() { seekToNext(); }
 
         @Override public void seekToPrevious() {
-            if (hasPreviousEpisode()) switchEpisode(fallbackEpisodeIndex - 1);
+            if (hasPreviousEpisode()) progressHandler.post(() -> advanceTo(fallbackEpisodeIndex - 1));
             else super.seekToPrevious();
         }
 
@@ -585,6 +784,7 @@ public class PlayerActivity extends Activity {
         playbackAttempt++;
         bufferHandler.removeCallbacksAndMessages(null);
         progressHandler.removeCallbacks(progressSaver);
+        releasePreload();
         if (player != null) {
             savePlaybackProgress();
             player.release();
