@@ -155,13 +155,9 @@ final class ApiClient {
         get(context, "/api/detail?source=" + encode(source) + "&id=" + encode(id), json -> json, callback);
     }
 
-    static void adultCatalog(Context context, String source, String type, int page, String query,
+    static void adultCatalog(String source, String type, int page, String query,
                              Callback<JSONObject> callback) {
-        String path = "/api/adult?action=" + (query == null || query.trim().isEmpty() ? "list" : "search")
-                + "&source=" + encode(source) + "&page=" + page;
-        if (type != null && !type.isEmpty()) path += "&t=" + encode(type);
-        if (query != null && !query.trim().isEmpty()) path += "&q=" + encode(query.trim());
-        get(context, path, json -> json, callback, () -> AdultCatalog.list(source, type, page, query));
+        background(() -> AdultCatalog.list(source, type, page, query), callback);
     }
 
     static void huangguoCatalog(Context context, String category, int page,
@@ -198,11 +194,6 @@ final class ApiClient {
     }
 
     private static <T> void get(Context context, String path, Parser<T> parser, Callback<T> callback) {
-        get(context, path, parser, callback, null);
-    }
-
-    private static <T> void get(Context context, String path, Parser<T> parser, Callback<T> callback,
-                                Work<T> missingFallback) {
         String base = baseUrl(context);
         EXECUTOR.execute(() -> {
             HttpURLConnection connection = null;
@@ -210,11 +201,6 @@ final class ApiClient {
                 ensureGate(context, base);
                 connection = open(base + path, "GET");
                 Response response = readResponse(connection);
-                if (response.status == 404 && missingFallback != null) {
-                    T value = missingFallback.run();
-                    MAIN.post(() -> callback.onSuccess(value));
-                    return;
-                }
                 if (response.status < 200 || response.status >= 300) {
                     throw new IOException(errorMessage(response));
                 }

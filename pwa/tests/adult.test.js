@@ -69,7 +69,7 @@ test('service worker updates the shell without deleting current offline data', a
     },
     caches: {
       open: async () => ({ addAll: async (requests) => { installed = requests; } }),
-      keys: async () => ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-data', 'cktv-v10-images'],
+      keys: async () => ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-shell-v5', 'cktv-v10-data', 'cktv-v10-images'],
       delete: async (key) => { deleted.push(key); },
     },
   };
@@ -81,7 +81,7 @@ test('service worker updates the shell without deleting current offline data', a
   assert.ok(installed.some((request) => request.url === '/app.js'));
   listeners.activate({ waitUntil(promise) { pending = promise; } });
   await pending;
-  assert.deepEqual(deleted, ['cktv-v10-shell']);
+  assert.deepEqual(deleted, ['cktv-v10-shell', 'cktv-v10-shell-v4']);
 });
 
 test('catalog maps provider data and excludes prohibited categories and labels', async () => {
@@ -113,42 +113,116 @@ test('provider failures and missing categories are not treated as empty success'
   await assert.rejects(client.detail('adult:zy91md', ''), /Missing/);
 });
 
+test('adult detail and playback do not search CK TV for alternatives', async () => {
+  const source = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
+  const buttons = [];
+  let searches = 0;
+  let playerOptions;
+  const selected = { id: '1', title: 'Title', poster: '', source: 'adult:lbzy',
+    source_name: 'Provider', year: '', remarks: '', desc: '', episodes: [] };
+  const detail = { ...selected, episodes: ['https://media.test/video.m3u8'] };
+  const context = {
+    h(tag, attrs, ...children) {
+      const node = { attrs: attrs || {}, children, append(...values) { this.children.push(...values); },
+        replaceChildren(...values) { this.children = values; }, remove() {} };
+      if (tag === 'button') buttons.push(node);
+      return node;
+    },
+    document: { body: { append() {} } },
+    lib: { preferredSource: () => ({ ...selected, source: 'other' }), isFavorite: () => false,
+      progress: () => null, addHistory() {} },
+    api: {
+      async detail() { return detail; },
+      async search() { searches++; return []; },
+    },
+    setPoster() {}, pushView() {}, goBack() {}, toast() {},
+    sourceLabel: (item) => item.source_name || item.source,
+    identity: (item) => `${item.source}|${item.id}`,
+    norm: (item) => item, str: (value) => String(value || ''), episodeUrl: (episode) => episode,
+    titleKey: (title) => title.toLowerCase(), openPlayer: (options) => { playerOptions = options; },
+    lastDetailRefresh: null,
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('function openDetail('), source.indexOf('let lastDetailRefresh = null;')), context);
+  context.openDetail(selected, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  const play = buttons.find((button) => button.children.includes('立即播放'));
+  assert.ok(play);
+  play.attrs.onclick();
+  assert.equal(searches, 0);
+  assert.equal(playerOptions.searchOnFailure, false);
+  assert.equal(playerOptions.candidates[0].item.source, 'adult:lbzy');
+});
+
 for (const implementation of ['server', 'worker']) {
-  test(`${implementation} falls back only when the adult endpoint is missing`, async () => {
-    for (const status of [200, 403, 404]) {
-      let fallbackCalls = 0;
+  test(`${implementation} serves adult requests without contacting CK TV`, async () => {
+    for (const action of ['list', 'search']) {
+      const calls = [];
       const source = fs.readFileSync(require.resolve(implementation === 'server' ? '../server.js' : '../worker/worker.js'), 'utf8');
       const context = {
         URL, URLSearchParams, Response, UA: 'test', CORS: {},
-        adult: { async list() { fallbackCalls++; return { list: [] }; } },
+        adult: { async list(...args) { calls.push(args); return { list: [] }; } },
       };
       vm.createContext(context);
+      const url = new URL(`https://gateway.test/api/adult?action=${action}&source=lbzy&t=3&page=2&q=test`);
       if (implementation === 'server') {
         Object.assign(context, {
-          clientContext: () => ({ base: 'https://site.test', password: 'pass' }),
-          safeFetch: async () => new Response(null, { status }),
-          assertPublicUrl: async () => {}, ensureGate: async () => {},
+          clientContext: () => { throw new Error('CK TV must not be contacted'); },
           sendJson: (res, code, body) => { res.status = code; res.body = body; },
         });
         vm.runInContext(source.slice(source.indexOf('async function relay('), source.indexOf('function proxiedUrl(')), context);
-        const res = { writeHead(code) { this.status = code; }, end() {} };
-        await context.relay({ headers: {} }, res, new URL('https://gateway.test/api/adult?action=list'), '/api/adult');
-        assert.equal(res.status, status === 404 ? 200 : status);
+        const res = {};
+        await context.relay({ headers: {} }, res, url, '/api/adult');
+        assert.equal(res.status, 200);
       } else {
         Object.assign(context, {
-          normalizeBase: () => 'https://site.test', DEFAULT_PASS: 'pass', checkUrl() {},
-          Session: class {
-            async gate() {}
-            async fetch() { return new Response(null, { status }); }
-          },
+          normalizeBase: () => { throw new Error('CK TV must not be contacted'); },
           json: (code, body) => new Response(JSON.stringify(body), { status: code }),
         });
         vm.runInContext(source.slice(source.indexOf('async function relay('), source.indexOf('function proxiedUrl(')), context);
-        const request = new Request('https://gateway.test/api/adult?action=list');
-        const result = await context.relay(request, new URL(request.url), '/api/adult');
-        assert.equal(result.status, status === 404 ? 200 : status);
+        const result = await context.relay(new Request(url), url, '/api/adult');
+        assert.equal(result.status, 200);
       }
-      assert.equal(fallbackCalls, status === 404 ? 1 : 0);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0], ['lbzy', '3', '2', action === 'search' ? 'test' : '']);
     }
+  });
+
+  test(`${implementation} rejects unknown adult actions`, async () => {
+    const source = fs.readFileSync(require.resolve(implementation === 'server' ? '../server.js' : '../worker/worker.js'), 'utf8');
+    const context = {
+      URLSearchParams, Response,
+      adult: { async list() { throw new Error('unexpected provider call'); } },
+      httpError: (status, message) => Object.assign(new Error(message), { status }),
+      json: (status, body) => new Response(JSON.stringify(body), { status }),
+    };
+    vm.createContext(context);
+    vm.runInContext(source.slice(source.indexOf('async function relay('), source.indexOf('function proxiedUrl(')), context);
+    const url = new URL('https://gateway.test/api/adult?action=invalid');
+    if (implementation === 'server') {
+      await assert.rejects(context.relay({ headers: {} }, {}, url, '/api/adult'), { status: 400 });
+    } else {
+      const result = await context.relay(new Request(url), url, '/api/adult');
+      assert.equal(result.status, 400);
+    }
+  });
+
+  test(`${implementation} still enforces the CK TV gate for other routes`, async () => {
+    const source = fs.readFileSync(require.resolve(implementation === 'server' ? '../server.js' : '../worker/worker.js'), 'utf8');
+    const denied = Object.assign(new Error('gate denied'), { status: 401 });
+    const context = {
+      URLSearchParams, UA: 'test', DEFAULT_PASS: 'pass',
+      clientContext: () => ({ base: 'https://site.test', password: 'pass' }),
+      assertPublicUrl: async () => {}, ensureGate: async () => { throw denied; },
+      normalizeBase: () => 'https://site.test', checkUrl() {},
+      Session: class { async gate() { throw denied; } },
+    };
+    vm.createContext(context);
+    vm.runInContext(source.slice(source.indexOf('async function relay('), source.indexOf('function proxiedUrl(')), context);
+    const url = new URL('https://gateway.test/api/catalog');
+    const operation = implementation === 'server'
+      ? context.relay({ headers: {} }, {}, url, '/api/catalog')
+      : context.relay(new Request(url), url, '/api/catalog');
+    await assert.rejects(operation, { status: 401 });
   });
 }

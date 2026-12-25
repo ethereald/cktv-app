@@ -19,15 +19,17 @@ with AndroidX Media3.
 - Search, favorites, playback history, and saved episode/position resume
 - Favorites store title metadata independently of provider IDs and stream URLs
 - Remembers the last provider that reached Media3 `STATE_READY`; reuses its cached
-  episode list first and searches other matching-title providers after playback fails
+  episode list first and, outside the 18+ section, searches other matching-title
+  providers after playback fails
 - Manual provider selection remains available
 - Huangguo is scraped directly from the live site (not through CK TV): the current
   site routes are read on demand from the `huangguo1.com` address portal, covers
   are decrypted on-device, a fresh signed HLS URL is resolved per episode through
   the site's playback API when it is not embedded in the page, and
   catalogs default to the site's paginated popularity ranking
-- If stream resolution or playback fails, the player searches for exact-title
-  alternatives and tries the corresponding episode when available
+- Outside the 18+ section, if stream resolution or playback fails, the player
+  searches for exact-title alternatives and tries the corresponding episode
+  when available
 - CK TV poster image proxy with direct image fallback
 - Full-screen Media3 playback, HLS detection, request headers, playback diagnostics,
   automatic source failover, and remote-friendly controller behavior
@@ -37,8 +39,10 @@ The default CK TV endpoint is `https://tv.chuankangkk.top`. The default gate
 password is `cknb666`; the app submits it only to the configured site's
 `/api/gate` endpoint when CK TV reports that authentication is required. Sites
 that return HTTP 404 for this endpoint are treated as having no access gate.
-If the 18+ catalog endpoint is absent, the app queries the historical providers
-directly. Providers receive the device's IP address and search terms. The
+The 18+ section queries historical providers directly rather than using CK TV;
+on the PWA, requests are made by its gateway. Search is scoped to the selected
+provider, and CK TV alternative-source searches are disabled for these titles.
+Providers receive the requesting device's or gateway's IP address and search terms. The
 historical underage-label filter is metadata-based and does not verify content.
 
 ## Architecture

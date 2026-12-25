@@ -653,7 +653,9 @@ function openDetail(startItem, resumeFromHistory) {
   let destroyed = false;
 
   const preferred = lib.preferredSource(selected.title);
-  if (preferred) { selected = preferred; preferredUsed = true; }
+  if (preferred && (!selected.source.startsWith('adult:') || preferred.source.startsWith('adult:'))) {
+    selected = preferred; preferredUsed = true;
+  }
 
   const posterEl = h('img', { class: 'poster' });
   const titleEl = h('h2', {}, selected.title);
@@ -843,7 +845,7 @@ function openDetail(startItem, resumeFromHistory) {
       add(episodeUrl(candidate.episodes[episode]), sourceLabel(candidate), candidate);
     }
     openPlayer({ title: item.title, episodeLabel: label, episodeIndex: episode, resumeMs,
-      searchOnFailure: true, candidates, onNext, onPrev, warmNext });
+      searchOnFailure: !item.source.startsWith('adult:'), candidates, onNext, onPrev, warmNext });
   }
 
   if (preferredUsed) {
@@ -851,15 +853,17 @@ function openDetail(startItem, resumeFromHistory) {
     renderSources();
     showSourceInfo(selected);
     renderDetail(selected);
-    otherBtn.hidden = false;
-    sourceStatus.textContent = `上次成功播放片源：${sourceLabel(selected)}；將先使用此片源，失敗時再搜尋其他片源。`;
+    otherBtn.hidden = selected.source.startsWith('adult:');
+    sourceStatus.textContent = selected.source.startsWith('adult:')
+      ? `上次成功播放片源：${sourceLabel(selected)}`
+      : `上次成功播放片源：${sourceLabel(selected)}；將先使用此片源，失敗時再搜尋其他片源。`;
   } else if (!selected.source) {
     loadSources(selected.title);
   } else {
     sources.push(selected);
     renderSources();
     chooseSource(selected);
-    loadAlternateSources(selected);
+    if (!selected.source.startsWith('adult:')) loadAlternateSources(selected);
   }
 }
 let lastDetailRefresh = null;

@@ -404,7 +404,7 @@ public class MainActivity extends Activity {
         heading.setText(activeLabel);
         status.setText("正在載入18+專區…");
         updatePager(false);
-        ApiClient.adultCatalog(this, activeSource, activeSubcategory, requestedPage, "",
+        ApiClient.adultCatalog(activeSource, activeSubcategory, requestedPage, "",
                 new ApiClient.Callback<JSONObject>() {
             @Override public void onSuccess(JSONObject response) {
                 if (requestId != contentRequestId) return;
@@ -795,8 +795,9 @@ public class MainActivity extends Activity {
         filterRows.setVisibility(View.GONE);
         updatePager(false);
         heading.setText("搜尋：" + query);
-        status.setText("正在搜尋全站片源…");
-        ApiClient.search(this, query, new ApiClient.Callback<JSONArray>() {
+        boolean adultSearch = "adult".equals(activeKind);
+        status.setText(adultSearch ? "正在搜尋18+專區…" : "正在搜尋全站片源…");
+        ApiClient.Callback<JSONArray> callback = new ApiClient.Callback<JSONArray>() {
             @Override public void onSuccess(JSONArray values) {
                 if (requestId != contentRequestId) return;
                 List<MediaItem> result = new ArrayList<>();
@@ -815,7 +816,21 @@ public class MainActivity extends Activity {
                 status.setText("搜尋失敗：" + message);
                 replaceItems(new ArrayList<>());
             }
-        });
+        };
+        if (adultSearch) {
+            ApiClient.adultCatalog(activeSource, "", 1, query, new ApiClient.Callback<JSONObject>() {
+                @Override public void onSuccess(JSONObject response) {
+                    JSONArray list = response.optJSONArray("list");
+                    callback.onSuccess(list == null ? new JSONArray() : list);
+                }
+
+                @Override public void onError(String message) {
+                    callback.onError(message);
+                }
+            });
+        } else {
+            ApiClient.search(this, query, callback);
+        }
     }
 
     private void showFavorites() {
@@ -1046,7 +1061,9 @@ public class MainActivity extends Activity {
             subtitle.setText(details);
             String sourcePoster = item.poster == null ? "" : item.poster.trim();
             String proxyPoster = ApiClient.imageUrl(activity, sourcePoster);
-            if (sourcePoster.startsWith("http://") || sourcePoster.startsWith("https://")
+            if (item.source.startsWith(AdultCatalog.PREFIX)) {
+                PosterLoader.load(poster, sourcePoster, "");
+            } else if (sourcePoster.startsWith("http://") || sourcePoster.startsWith("https://")
                     || sourcePoster.startsWith("//")) {
                 PosterLoader.load(poster, sourcePoster, proxyPoster);
             } else {

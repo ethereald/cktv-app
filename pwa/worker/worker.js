@@ -93,10 +93,16 @@ class Session {
 }
 
 async function relay(request, url, upstreamPath) {
-  const base = normalizeBase(request.headers.get('x-cktv-base') || url.searchParams.get('_base'));
-  const password = request.headers.get('x-cktv-pass') || DEFAULT_PASS;
   const params = new URLSearchParams(url.search);
   params.delete('_base');
+  if (upstreamPath === '/api/adult') {
+    const action = params.get('action') || 'list';
+    if (action !== 'list' && action !== 'search') return json(400, { error: 'Unknown adult catalog action' });
+    return json(200, await adult.list(params.get('source') || 'zy91md', params.get('t'),
+      params.get('page'), action === 'search' ? params.get('q') : ''));
+  }
+  const base = normalizeBase(request.headers.get('x-cktv-base') || url.searchParams.get('_base'));
+  const password = request.headers.get('x-cktv-pass') || DEFAULT_PASS;
   const query = params.toString();
   const session = new Session(base);
   checkUrl(base);
@@ -104,12 +110,6 @@ async function relay(request, url, upstreamPath) {
   const upstream = await session.fetch(base + upstreamPath + (query ? '?' + query : ''), {
     headers: { Accept: request.headers.get('accept') || 'application/json', 'User-Agent': UA },
   });
-  if (upstreamPath === '/api/adult' && upstream.status === 404) {
-    const action = params.get('action') || 'list';
-    if (action !== 'list' && action !== 'search') return json(400, { error: 'Unknown adult catalog action' });
-    return json(200, await adult.list(params.get('source') || 'zy91md', params.get('t'),
-      params.get('page'), action === 'search' ? params.get('q') : ''));
-  }
   const headers = { ...CORS, 'Cache-Control': 'no-store' };
   const type = upstream.headers.get('content-type');
   if (type) headers['Content-Type'] = type;

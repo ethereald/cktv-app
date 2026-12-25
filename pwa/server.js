@@ -154,9 +154,15 @@ function clientContext(req, url) {
 }
 
 async function relay(req, res, url, upstreamPath) {
-  const { base, password } = clientContext(req, url);
   const params = new URLSearchParams(url.search);
   params.delete('_base');
+  if (upstreamPath === '/api/adult') {
+    const action = params.get('action') || 'list';
+    if (action !== 'list' && action !== 'search') throw httpError(400, 'Unknown adult catalog action');
+    return sendJson(res, 200, await adult.list(params.get('source') || 'zy91md', params.get('t'),
+      params.get('page'), action === 'search' ? params.get('q') : ''));
+  }
+  const { base, password } = clientContext(req, url);
   const query = params.toString();
   const target = base + upstreamPath + (query ? '?' + query : '');
   const request = () => safeFetch(target, {
@@ -173,12 +179,6 @@ async function relay(req, res, url, upstreamPath) {
       await ensureGate(base, password);
       upstream = await request();
     }
-  }
-  if (upstreamPath === '/api/adult' && upstream.status === 404) {
-    const action = params.get('action') || 'list';
-    if (action !== 'list' && action !== 'search') throw httpError(400, 'Unknown adult catalog action');
-    return sendJson(res, 200, await adult.list(params.get('source') || 'zy91md', params.get('t'),
-      params.get('page'), action === 'search' ? params.get('q') : ''));
   }
   const headers = { 'Cache-Control': 'no-store' };
   const type = upstream.headers.get('content-type');

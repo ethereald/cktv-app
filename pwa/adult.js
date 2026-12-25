@@ -1,7 +1,6 @@
 'use strict';
 
-// Historical CK TV provider endpoints. The gateway contacts these directly only
-// when the configured site's adult API no longer exists.
+// Historical CK TV provider endpoints, contacted directly by the gateway.
 const SOURCES = [
   ['zy91md', '91麻豆', 'https://91md.me/api.php/provide/vod'],
   ['lbzy', '乐播', 'https://lbapi9.com/api.php/provide/vod'],

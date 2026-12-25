@@ -59,7 +59,8 @@ public class DetailActivity extends Activity {
         }
         resumeFromHistory = getIntent().getBooleanExtra("resume_from_history", false);
         MediaItem preferred = LibraryStore.preferredSource(this, selectedItem.title);
-        if (preferred != null) {
+        if (preferred != null && (!selectedItem.source.startsWith(AdultCatalog.PREFIX)
+                || preferred.source.startsWith(AdultCatalog.PREFIX))) {
             selectedItem = preferred;
             preferredSourceUsed = true;
         }
@@ -69,15 +70,19 @@ public class DetailActivity extends Activity {
             renderSources();
             showSourceInfo(selectedItem);
             renderDetail(selectedItem);
-            searchOtherSourcesButton.setVisibility(View.VISIBLE);
-            sourceStatus.setText("上次成功播放片源：" + sourceLabel(selectedItem)
-                    + "；將先使用此片源，失敗時再搜尋其他片源。");
+            if (selectedItem.source.startsWith(AdultCatalog.PREFIX)) {
+                sourceStatus.setText("上次成功播放片源：" + sourceLabel(selectedItem));
+            } else {
+                searchOtherSourcesButton.setVisibility(View.VISIBLE);
+                sourceStatus.setText("上次成功播放片源：" + sourceLabel(selectedItem)
+                        + "；將先使用此片源，失敗時再搜尋其他片源。");
+            }
         } else if (selectedItem.source.isEmpty()) loadSources(selectedItem.title);
         else {
             sources.add(selectedItem);
             renderSources();
             chooseSource(selectedItem);
-            loadAlternateSources(selectedItem);
+            if (!selectedItem.source.startsWith(AdultCatalog.PREFIX)) loadAlternateSources(selectedItem);
         }
     }
 
@@ -177,7 +182,8 @@ public class DetailActivity extends Activity {
         page.addView(episodeGrid);
 
         setContentView(scroll);
-        String posterUrl = ApiClient.imageUrl(this, selectedItem.poster);
+        String posterUrl = selectedItem.source.startsWith(AdultCatalog.PREFIX)
+                ? selectedItem.poster : ApiClient.imageUrl(this, selectedItem.poster);
         PosterLoader.load(posterView, posterUrl.isEmpty() ? selectedItem.poster : posterUrl,
                 selectedItem.poster);
         refreshFavoriteButton();
@@ -314,7 +320,9 @@ public class DetailActivity extends Activity {
         if (!item.remark.isEmpty()) meta += (meta.isEmpty() ? "" : "  ·  ") + item.remark;
         metaView.setText(meta);
         descriptionView.setText(item.description);
-        PosterLoader.load(posterView, ApiClient.imageUrl(this, item.poster));
+        String posterUrl = item.source.startsWith(AdultCatalog.PREFIX)
+                ? item.poster : ApiClient.imageUrl(this, item.poster);
+        PosterLoader.load(posterView, posterUrl);
         refreshFavoriteButton();
     }
 
@@ -410,7 +418,7 @@ public class DetailActivity extends Activity {
                     sourceLabel(candidate), candidate);
         }
         launchPlayer(item, episodeLabel, urls, labels, sourceItems, episode,
-                resumePositionMs, true);
+                resumePositionMs, !item.source.startsWith(AdultCatalog.PREFIX));
     }
 
     private static String episodeUrl(String episode) {
