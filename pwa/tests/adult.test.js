@@ -69,7 +69,8 @@ test('service worker updates the shell without deleting current offline data', a
     },
     caches: {
       open: async () => ({ addAll: async (requests) => { installed = requests; } }),
-      keys: async () => ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-shell-v5', 'cktv-v10-data', 'cktv-v10-images'],
+      keys: async () => ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-shell-v5', 'cktv-v10-shell-v6',
+        'cktv-v10-shell-v7', 'cktv-v10-data', 'cktv-v10-images'],
       delete: async (key) => { deleted.push(key); },
     },
   };
@@ -81,7 +82,7 @@ test('service worker updates the shell without deleting current offline data', a
   assert.ok(installed.some((request) => request.url === '/app.js'));
   listeners.activate({ waitUntil(promise) { pending = promise; } });
   await pending;
-  assert.deepEqual(deleted, ['cktv-v10-shell', 'cktv-v10-shell-v4']);
+  assert.deepEqual(deleted, ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-shell-v5', 'cktv-v10-shell-v6']);
 });
 
 test('catalog maps provider data and excludes prohibited categories and labels', async () => {

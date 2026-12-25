@@ -86,7 +86,9 @@ button.on:hover { color: var(--bg); }
   #player .frame { height: calc(100% - 56px); width: auto; aspect-ratio: 16 / 9; align-self: center; max-width: 100%; }
 }
 #player.full { background: #000; }
-#player.full .frame { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; aspect-ratio: auto; }
+/* Keep the native controls clear of the notch, home indicator and browser toolbar on iPhone. */
+#player.full .frame { position: absolute; inset: var(--sat) var(--sar) calc(var(--sab) + 12px) var(--sal);
+  width: auto; height: auto; max-height: none; aspect-ratio: auto; align-self: auto; max-width: none; }
 #player.full .bar { position: absolute; top: 0; left: 0; right: 0; z-index: 2; transition: opacity .25s;
   background: linear-gradient(#000c, #0000); }
 #player.full .bar.idle { opacity: 0; pointer-events: none; }

@@ -257,8 +257,16 @@ const lib = {
     if (!saved) return null;
     const episodeIndex = Number.isInteger(saved.episode_index) ? saved.episode_index : -1;
     const positionMs = Number(saved.position_ms) || 0;
-    if (episodeIndex < 0 || positionMs < 10000) return null;
-    return { episodeIndex, positionMs, durationMs: Number(saved.duration_ms) || 0 };
+    // `started` marks an episode we moved on to but have not watched 10s of yet.
+    if (episodeIndex < 0 || (positionMs < 10000 && !saved.started)) return null;
+    return { episodeIndex, positionMs: saved.started ? 0 : positionMs, durationMs: Number(saved.duration_ms) || 0 };
+  },
+  markStarted(title, episodeIndex) {
+    const key = titleKey(title);
+    if (!key || episodeIndex < 0) return;
+    const all = lib.read('playback_progress', {});
+    all[key] = { episode_index: episodeIndex, position_ms: 0, duration_ms: 0, started: true };
+    lib.write('playback_progress', all);
   },
   saveProgress(title, episodeIndex, positionMs, durationMs) {
     const key = titleKey(title);
@@ -268,10 +276,10 @@ const lib = {
     else all[key] = { episode_index: episodeIndex, position_ms: Math.round(positionMs), duration_ms: Math.round(durationMs) };
     lib.write('playback_progress', all);
   },
-  clearProgress(title, episodeIndex) {
+  clearProgress(title, episodeIndex, keepStarted) {
     const key = titleKey(title);
     const all = lib.read('playback_progress', {});
-    if (all[key] && all[key].episode_index === episodeIndex) {
+    if (all[key] && all[key].episode_index === episodeIndex && !(keepStarted && all[key].started)) {
       delete all[key];
       lib.write('playback_progress', all);
     }
@@ -796,7 +804,7 @@ function openDetail(startItem, resumeFromHistory) {
       return;
     }
     const label = item.episodes.length === 1 ? '正片' : `第 ${String(progress.episodeIndex + 1).padStart(2, '0')} 集`;
-    continueBtn.textContent = `繼續播放 ${label} · ${formatPosition(progress.positionMs)}`;
+    continueBtn.textContent = progress.positionMs > 0 ? `繼續播放 ${label} · ${formatPosition(progress.positionMs)}` : `繼續播放 ${label}`;
     continueBtn.onclick = () => {
       const current = lib.progress(selected.title);
       if (current && current.episodeIndex < selected.episodes.length) play(selected, current.episodeIndex, current.positionMs);
@@ -814,6 +822,7 @@ function openDetail(startItem, resumeFromHistory) {
       keepFullscreen = true; // stay in (or out of) fullscreen across the switch
       if (view) view.destroy();
       keepFullscreen = false;
+      lib.markStarted(item.title, target); // so "continue" survives leaving before 10s
       replaceNextView = true;
       play(item, target, 0);
     };
@@ -1035,7 +1044,7 @@ function openPlayer(opts) {
       ready = true;
       errorEl.hidden = true;
       rememberSource(index);
-      if (resumeMs <= 0 && !opts.live) lib.clearProgress(opts.title, opts.episodeIndex);
+      if (resumeMs <= 0 && !opts.live) lib.clearProgress(opts.title, opts.episodeIndex, true);
       clearInterval(saveTimer);
       saveTimer = setInterval(saveProgress, PROGRESS_SAVE_MS);
     };
