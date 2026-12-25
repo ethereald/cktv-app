@@ -69,8 +69,7 @@ test('service worker updates the shell without deleting current offline data', a
     },
     caches: {
       open: async () => ({ addAll: async (requests) => { installed = requests; } }),
-      keys: async () => ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-shell-v5', 'cktv-v10-shell-v6',
-        'cktv-v10-shell-v7', 'cktv-v10-data', 'cktv-v10-images'],
+      keys: async () => ['cktv-v10-shell', 'cktv-v10-shell-v9', 'cktv-v10-shell-v10', 'cktv-v10-data', 'cktv-v10-images'],
       delete: async (key) => { deleted.push(key); },
     },
   };
@@ -82,7 +81,7 @@ test('service worker updates the shell without deleting current offline data', a
   assert.ok(installed.some((request) => request.url === '/app.js'));
   listeners.activate({ waitUntil(promise) { pending = promise; } });
   await pending;
-  assert.deepEqual(deleted, ['cktv-v10-shell', 'cktv-v10-shell-v4', 'cktv-v10-shell-v5', 'cktv-v10-shell-v6']);
+  assert.deepEqual(deleted, ['cktv-v10-shell', 'cktv-v10-shell-v9']);
 });
 
 test('catalog maps provider data and excludes prohibited categories and labels', async () => {
@@ -112,6 +111,58 @@ test('provider failures and missing categories are not treated as empty success'
   const client = createClient(async () => ({ list: [] }));
   await assert.rejects(client.list('zy91md', '', 1, ''), /no categories/);
   await assert.rejects(client.detail('adult:zy91md', ''), /Missing/);
+});
+
+test('non-JSON provider responses report a provider error', async () => {
+  const client = createClient(async () => JSON.parse('<html>'));
+  await assert.rejects(client.list('apilj', '', 1, ''), /Adult provider returned invalid JSON/);
+});
+
+test('unavailable sources are omitted and cannot be requested', async () => {
+  const { client } = harness();
+  const result = await client.list('zy91md', '', 1, '');
+  assert.ok(result.sources.every((source) => source.key !== 'souav' && source.key !== 'fhapi9'));
+  await assert.rejects(client.list('souav', '', 1, ''), /Unknown/);
+  await assert.rejects(client.detail('adult:fhapi9', '42'), /Unknown/);
+});
+
+test('source selection keeps its scroll position while loading and after refresh', () => {
+  const source = fs.readFileSync(require.resolve('../public/app.js'), 'utf8');
+  const filters = {
+    rows: [],
+    append(row) { this.rows.push(row); },
+    replaceChildren() { this.rows = []; },
+    querySelectorAll() { return this.rows; },
+  };
+  let requests = 0;
+  const context = {
+    S: { kind: 'adult', source: 'a', sub: '', page: 1,
+      adultSources: [{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }],
+      adultCategories: [{ type_id: 1, type_name: 'Category' }] },
+    home: { filters }, toTraditional: (value) => value, str: String,
+    h(tag, attrs, ...children) {
+      return { attrs, children, scrollLeft: 0, dataset: { filter: attrs['data-filter'] },
+        querySelector() { return this.children.find((child) => child.attrs && child.attrs.class === 'strip'); } };
+    },
+    loadSpecial() { requests++; },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('function filterRow('), source.indexOf('async function performSearch(')), context);
+  context.renderFilters();
+  filters.rows[0].querySelector('.strip').scrollLeft = 240;
+  filters.rows[0].querySelector('.strip').children[0][1].attrs.onclick();
+  assert.equal(context.S.source, 'b');
+  assert.equal(requests, 1);
+  assert.equal(context.S.adultCategories.length, 0);
+  assert.equal(filters.rows[0].querySelector('.strip').scrollLeft, 240);
+  assert.equal(filters.rows[0].querySelector('.strip').children[0][1].attrs.class, 'on');
+  context.S.adultCategories = [{ type_id: 2, type_name: 'Another category' }];
+  context.renderFilters();
+  assert.equal(filters.rows[0].querySelector('.strip').scrollLeft, 240);
+  filters.rows[1].querySelector('.strip').scrollLeft = 110;
+  context.S.kind = 'movie';
+  context.renderFilters();
+  assert.equal(filters.rows[0].querySelector('.strip').scrollLeft, 0);
 });
 
 test('adult detail and playback do not search CK TV for alternatives', async () => {
@@ -220,10 +271,10 @@ for (const implementation of ['server', 'worker']) {
     };
     vm.createContext(context);
     vm.runInContext(source.slice(source.indexOf('async function relay('), source.indexOf('function proxiedUrl(')), context);
-    const url = new URL('https://gateway.test/api/catalog');
+    const url = new URL('https://gateway.test/api/live');
     const operation = implementation === 'server'
-      ? context.relay({ headers: {} }, {}, url, '/api/catalog')
-      : context.relay(new Request(url), url, '/api/catalog');
+      ? context.relay({ headers: {} }, {}, url, '/api/live')
+      : context.relay(new Request(url), url, '/api/live');
     await assert.rejects(operation, { status: 401 });
   });
 }

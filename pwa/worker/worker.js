@@ -2,10 +2,12 @@
 // /api/*, /site/*, /img, /stream, /stream.m3u8. Deploy it, then put its URL in the app's Settings.
 import huangguoCore from '../huangguo.js';
 import adultCore from '../adult.js';
+import catalogCore from '../catalog.js';
 
 const { createClient: createHuangguo, MEDIA_PATH, IMAGE_PATH } = huangguoCore;
 const { createClient: createAdult, PREFIX: ADULT_PREFIX } = adultCore;
-const DEFAULT_BASE = 'https://tv.chuankangkk.top';
+const { createClient: createCatalog } = catalogCore;
+const DEFAULT_BASE = '';
 const DEFAULT_PASS = 'cknb666';
 const UA = 'CKTV-Android/1.0';
 const BROWSER_UA = 'Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36';
@@ -24,6 +26,7 @@ function json(status, body) {
 
 function normalizeBase(value) {
   let base = String(value || DEFAULT_BASE).trim().replace(/\/+$/, '');
+  if (!base) return '';
   if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
   return base;
 }
@@ -102,6 +105,7 @@ async function relay(request, url, upstreamPath) {
       params.get('page'), action === 'search' ? params.get('q') : ''));
   }
   const base = normalizeBase(request.headers.get('x-cktv-base') || url.searchParams.get('_base'));
+  if (!base) return json(400, { error: 'Configure an optional legacy CK TV service for this feature.' });
   const password = request.headers.get('x-cktv-pass') || DEFAULT_PASS;
   const query = params.toString();
   const session = new Session(base);
@@ -150,12 +154,33 @@ const huangguo = createHuangguo({
 });
 
 const adult = createAdult(async (target) => {
-  const response = await new Session(DEFAULT_BASE).fetch(target, {
+  const response = await new Session(new URL(target).origin).fetch(target, {
     headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json' },
   });
   if (!response.ok) throw new Error(`Adult provider returned HTTP ${response.status}`);
   return response.json();
 });
+
+const catalog = createCatalog(async (target, headers = {}, options = {}) => {
+  const response = await new Session(new URL(target).origin).fetch(target, {
+    method: options.method, body: options.body,
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json', ...headers,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+  });
+  if (!response.ok) throw new Error(`Catalog provider returned HTTP ${response.status}`);
+  return response.json();
+});
+
+async function catalogApi(url) {
+  const p = url.searchParams;
+  const page = Math.max(1, Number.parseInt(p.get('page'), 10) || 1);
+  if (url.pathname === '/api/live') return json(200, catalog.live(p.get('id')));
+  if (url.pathname === '/api/search') return json(200, await catalog.search(p.get('q')));
+  if (url.pathname === '/api/detail') return json(200, await catalog.detail(p.get('source'), p.get('id')));
+  if (url.pathname === '/api/catalog') return json(200, await catalog.catalog(p.get('engine'), page));
+  const start = Math.max(0, Number.parseInt(p.get('start'), 10) || 0);
+  return json(200, await catalog.douban(p.get('kind'), p.get('category'), p.get('type'), start, 20));
+}
 
 async function huangguoApi(url) {
   const param = (name) => url.searchParams.get(name) || '';
@@ -185,12 +210,13 @@ async function stream(request, url) {
   const target = url.searchParams.get('url');
   if (!target) return json(400, { error: 'Missing url' });
   const base = normalizeBase(url.searchParams.get('_base') || request.headers.get('x-cktv-base'));
-  const headers = { 'User-Agent': BROWSER_UA, Referer: base + '/', Origin: base, Accept: '*/*' };
+  const origin = base || new URL(target).origin;
+  const headers = { 'User-Agent': BROWSER_UA, Referer: origin + '/', Origin: origin, Accept: '*/*' };
   const range = request.headers.get('range');
   if (range) headers.Range = range;
-  const session = new Session(base);
-  // AI黃果 playlists are served from the gated CK TV origin itself and need the gate cookie.
-  if (new URL(target).origin === new URL(base).origin) {
+  const session = new Session(origin);
+  // Only legacy same-origin streams require the legacy gate cookie.
+  if (base && new URL(target).origin === new URL(base).origin) {
     await session.gate(request.headers.get('x-cktv-pass') || DEFAULT_PASS);
   }
   const upstream = await session.fetch(target, { headers });
@@ -216,7 +242,7 @@ async function image(url) {
   const raw = url.searchParams.get('url') || '';
   const target = raw.startsWith('//') ? 'https:' + raw : raw;
   const host = new URL(target).hostname;
-  const upstream = await new Session(DEFAULT_BASE).fetch(target, {
+  const upstream = await new Session(new URL(target).origin).fetch(target, {
     headers: {
       'User-Agent': BROWSER_UA, Accept: 'image/*,*/*;q=0.8',
       ...(/doubanio\.com$/.test(host) ? { Referer: 'https://movie.douban.com/' } : {}),
@@ -236,6 +262,11 @@ export default {
       if (url.pathname === '/api/huangguo' || url.pathname.startsWith('/api/huangguo/')) return await huangguoApi(url);
       if (url.pathname === '/api/detail' && (url.searchParams.get('source') || '').startsWith(ADULT_PREFIX)) {
         return json(200, await adult.detail(url.searchParams.get('source'), url.searchParams.get('id')));
+      }
+      if (url.pathname === '/api/search' || url.pathname === '/api/catalog' || url.pathname === '/api/douban/categories'
+          || (url.pathname === '/api/live' && catalog.hasLive(url.searchParams.get('id')))
+          || (url.pathname === '/api/detail' && catalog.hasSource(url.searchParams.get('source')))) {
+        return await catalogApi(url);
       }
       if (url.pathname.startsWith('/api/')) return await relay(request, url, url.pathname);
       if (url.pathname.startsWith('/site/')) return await relay(request, url, url.pathname.slice(5));

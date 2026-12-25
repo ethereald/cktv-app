@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -30,7 +31,7 @@ final class ApiClient {
     }
 
     private static final String PREFS = "cktv_settings";
-    private static final String DEFAULT_BASE_URL = "https://tv.chuankangkk.top";
+    private static final String OLD_BASE_URL = "https://tv.chuankangkk.top";
     private static final String DEFAULT_GATE_PASSWORD = "cknb666";
     private static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(4);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -45,8 +46,9 @@ final class ApiClient {
     private ApiClient() {}
 
     static String baseUrl(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString("base_url", DEFAULT_BASE_URL).trim().replaceAll("/+$", "");
+        String base = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("base_url", "").trim().replaceAll("/+$", "");
+        return OLD_BASE_URL.equalsIgnoreCase(base) ? "" : base;
     }
 
     static String gatePassword(Context context) {
@@ -56,8 +58,7 @@ final class ApiClient {
 
     static void saveSettings(Context context, String baseUrl, String password) {
         String normalized = baseUrl.trim().replaceAll("/+$", "");
-        if (normalized.isEmpty()) normalized = DEFAULT_BASE_URL;
-        if (!normalized.matches("(?i)^https?://.*")) normalized = "https://" + normalized;
+        if (!normalized.isEmpty() && !normalized.matches("(?i)^https?://.*")) normalized = "https://" + normalized;
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putString("base_url", normalized)
                 .putString("gate_password", password == null || password.trim().isEmpty()
@@ -107,38 +108,23 @@ final class ApiClient {
             return;
         }
         String kind = "movie".equals(category) ? "movie" : "tv";
-        int pageStart = (page - 1) * 20;
-        String path = "/api/douban/categories?kind=" + kind
-                + "&category=" + encode(selectedCategory)
-                + "&type=" + encode(type)
-                + "&limit=20&start=" + pageStart;
-        get(context, path, json -> {
-            JSONArray list = json.optJSONArray("list");
-            JSONObject result = new JSONObject();
-            result.put("list", list == null ? new JSONArray() : list);
-            result.put("page", page);
-            result.put("hasMore", list != null && list.length() >= 20);
-            return result;
-        }, callback);
+        background(() -> Catalog.douban(kind, selectedCategory, type, page), callback);
     }
 
     private static void catalog(Context context, String engine, String kind, int page,
                                 Callback<JSONObject> callback) {
-        String path = "/api/catalog?engine=" + encode(engine)
-                + "&kind=" + encode(kind) + "&page=" + page;
-        get(context, path, json -> json, callback);
+        background(() -> Catalog.catalog(engine, page), callback);
     }
 
     static void search(Context context, String query, Callback<JSONArray> callback) {
-        get(context, "/api/search?q=" + encode(query) + "&slim=0", json -> {
-            JSONArray list = json.optJSONArray("results");
-            return list == null ? new JSONArray() : list;
-        }, callback);
+        background(() -> Catalog.search(query), callback);
     }
 
     static String imageUrl(Context context, String imageUrl) {
         if (imageUrl == null || imageUrl.trim().isEmpty()) return "";
         if (imageUrl.startsWith(Huangguo.IMAGE_PREFIX)) return imageUrl;
+        if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")
+                || imageUrl.startsWith("//")) return imageUrl;
         if (imageUrl.startsWith("/")) return baseUrl(context) + imageUrl;
         return baseUrl(context) + "/api/image-proxy?url=" + encode(imageUrl.trim());
     }
@@ -150,6 +136,10 @@ final class ApiClient {
         }
         if (source.startsWith(AdultCatalog.PREFIX)) {
             background(() -> AdultCatalog.detail(source, id), callback);
+            return;
+        }
+        if (Catalog.hasSource(source)) {
+            background(() -> Catalog.detail(source, id), callback);
             return;
         }
         get(context, "/api/detail?source=" + encode(source) + "&id=" + encode(id), json -> json, callback);
@@ -186,6 +176,12 @@ final class ApiClient {
     }
 
     static void live(Context context, String id, Callback<JSONObject> callback) {
+        String liveUrl = Catalog.liveUrl(id);
+        if (liveUrl != null) {
+            background(() -> new JSONObject().put("ok", true).put("urls",
+                    new JSONArray().put(liveUrl)), callback);
+            return;
+        }
         get(context, "/api/live?id=" + encode(id), json -> json, callback);
     }
 
@@ -198,6 +194,7 @@ final class ApiClient {
         EXECUTOR.execute(() -> {
             HttpURLConnection connection = null;
             try {
+                if (base.isEmpty()) throw new IOException("請在設定中配置可用的舊版 CK TV 服務。");
                 ensureGate(context, base);
                 connection = open(base + path, "GET");
                 Response response = readResponse(connection);
@@ -224,7 +221,34 @@ final class ApiClient {
             if (response.status < 200 || response.status >= 300) {
                 throw new IOException("Adult provider returned HTTP " + response.status);
             }
-            return parseObject(response.body);
+            try {
+                return new JSONObject(response.body);
+            } catch (JSONException error) {
+                throw new IOException("Adult provider returned invalid JSON", error);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static JSONObject directJson(String url, String referer, String body) throws Exception {
+        HttpURLConnection connection = open(url, body == null ? "GET" : "POST");
+        connection.setInstanceFollowRedirects(false);
+        connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36");
+        if (referer != null && !referer.isEmpty()) connection.setRequestProperty("Referer", referer);
+        try {
+            if (body != null) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                try (java.io.OutputStream output = connection.getOutputStream()) {
+                    output.write(body.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            Response response = readResponse(connection);
+            if (response.status < 200 || response.status >= 300) {
+                throw new IOException("Catalog provider returned HTTP " + response.status);
+            }
+            return new JSONObject(response.body);
         } finally {
             connection.disconnect();
         }
@@ -324,7 +348,7 @@ final class ApiClient {
         return "CK TV request failed (HTTP " + response.status + ").";
     }
 
-    private static String encode(String value) {
+    static String encode(String value) {
         try {
             return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
         } catch (Exception error) {

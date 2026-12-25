@@ -143,7 +143,10 @@ final class PosterLoader {
             connection.setInstanceFollowRedirects(true);
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36");
             connection.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8");
-            connection.setRequestProperty("Referer", "https://tv.chuankangkk.top/");
+            String host = connection.getURL().getHost().toLowerCase(java.util.Locale.ROOT);
+            if (host.endsWith(".doubanio.com")) {
+                connection.setRequestProperty("Referer", "https://movie.douban.com/");
+            }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
                 throw new java.io.IOException("Image request failed (HTTP " + status + ")");

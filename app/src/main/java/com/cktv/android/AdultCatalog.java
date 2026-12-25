@@ -5,10 +5,7 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.net.URLEncoder;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -23,11 +20,9 @@ final class AdultCatalog {
             {"zy155", "155资源", "https://155api.com/api.php/provide/vod"},
             {"aosika", "奥斯卡", "https://aosikazy.com/api.php/provide/vod"},
             {"slzy", "森林资源", "https://slapibf.com/api.php/provide/vod"},
-            {"souav", "SouAV", "https://api.souavzy.vip/api.php/provide/vod"},
             {"naixx", "奶香香", "https://naixxzy.com/api.php/provide/vod"},
             {"apilj", "辣椒资源", "https://apilj.com/api.php/provide/vod"},
             {"jkun", "JKUN", "https://jkunzyapi.com/api.php/provide/vod"},
-            {"fhapi9", "番号资源", "https://fhapi9.com/api.php/provide/vod"},
             {"danaizi", "大奶子", "https://apidanaizi.com/api.php/provide/vod"},
             {"thzy", "桃花资源", "https://thzy1.me/api.php/provide/vod"},
             {"ckzy", "CK伦理", "https://ckzy.me/api.php/provide/vod"},
@@ -143,28 +138,6 @@ final class AdultCatalog {
                 .put("source", PREFIX + source[0]).put("source_name", source[1])
                 .put("year", raw.optString("vod_year")).put("remarks", raw.optString("vod_remarks"))
                 .put("desc", raw.optString("vod_content").replaceAll("<[^>]*>", ""))
-                .put("episodes", episodes(raw.optString("vod_play_url")));
-    }
-
-    private static JSONArray episodes(String raw) {
-        List<String> best = new ArrayList<>();
-        int bestHls = -1;
-        for (String group : raw.split("\\$\\$\\$")) {
-            List<String> hls = new ArrayList<>();
-            List<String> other = new ArrayList<>();
-            for (String episode : group.split("#")) {
-                String url = episode.substring(episode.lastIndexOf('$') + 1).trim();
-                if (!url.matches("(?i)^https?://.*")) continue;
-                if (url.matches("(?i).*\\.m3u8(?:[?#].*)?$")) hls.add(url);
-                else other.add(url);
-            }
-            List<String> chosen = hls.size() > other.size() ? hls : other.isEmpty() ? hls : other;
-            int count = chosen == hls ? hls.size() : 0;
-            if (count > bestHls || (count == bestHls && chosen.size() > best.size())) {
-                best = chosen;
-                bestHls = count;
-            }
-        }
-        return new JSONArray(new LinkedHashSet<>(best));
+                .put("episodes", ProviderEpisodes.parse(raw.optString("vod_play_url")));
     }
 }

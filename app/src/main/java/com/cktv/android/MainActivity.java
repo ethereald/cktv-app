@@ -569,11 +569,15 @@ public class MainActivity extends Activity {
                         value -> changeSubcategory(value, false));
             }
         } else if ("live".equals(activeKind)) {
-            addFilterRow("頻道", Arrays.asList(
-                    new FilterOption("新聞", "news"), new FilterOption("央視", "cctv"),
-                    new FilterOption("衛視", "satellite"), new FilterOption("地方", "local"),
-                    new FilterOption("平台", "platform")), activeLiveGroup,
-                    this::loadLiveGroup);
+            List<FilterOption> groups = new ArrayList<>();
+            groups.add(new FilterOption("新聞", "news"));
+            if (!ApiClient.baseUrl(this).isEmpty()) {
+                groups.add(new FilterOption("央視", "cctv"));
+                groups.add(new FilterOption("衛視", "satellite"));
+                groups.add(new FilterOption("地方", "local"));
+            }
+            groups.add(new FilterOption("平台", "platform"));
+            addFilterRow("頻道", groups, activeLiveGroup, this::loadLiveGroup);
         }
         filterRows.setVisibility(filterRows.getChildCount() == 0 ? View.GONE : View.VISIBLE);
     }
@@ -629,16 +633,19 @@ public class MainActivity extends Activity {
 
     private List<MediaItem> liveChannels(String group) {
         List<MediaItem> result = new ArrayList<>();
+        boolean hasLegacy = !ApiClient.baseUrl(this).isEmpty();
         if ("news".equals(group)) {
-            addLive(result, "cctvplus1", "CCTV+ 1", "news");
-            addLive(result, "cctvplus2", "CCTV+ 2", "news");
+            if (hasLegacy) {
+                addLive(result, "cctvplus1", "CCTV+ 1", "news");
+                addLive(result, "cctvplus2", "CCTV+ 2", "news");
+            }
             addLive(result, "cgtn", "CGTN 英語", "news");
             addLive(result, "cgtn-doc", "CGTN 紀錄", "news");
             addLive(result, "cgtn-es", "CGTN 西語", "news");
             addLive(result, "cgtn-fr", "CGTN 法語", "news");
             addLive(result, "cgtn-ar", "CGTN 阿語", "news");
             addLive(result, "cgtn-ru", "CGTN 俄語", "news");
-        } else if ("cctv".equals(group)) {
+        } else if (hasLegacy && "cctv".equals(group)) {
             String[][] channels = {
                     {"cctv1", "CCTV-1 綜合"}, {"cctv2", "CCTV-2 財經"},
                     {"cctv3", "CCTV-3 綜藝"}, {"cctv4", "CCTV-4 中文國際"},
@@ -650,7 +657,7 @@ public class MainActivity extends Activity {
                     {"cctv16", "CCTV-16 奧林匹克"}, {"cctv17", "CCTV-17 農業農村"}
             };
             for (String[] channel : channels) addLive(result, channel[0], channel[1], group);
-        } else if ("satellite".equals(group)) {
+        } else if (hasLegacy && "satellite".equals(group)) {
             String[][] channels = {
                     {"hunan", "湖南衛視"}, {"zhejiang", "浙江衛視"},
                     {"dongfang", "東方衛視"}, {"jiangsu", "江蘇衛視"},
@@ -668,7 +675,7 @@ public class MainActivity extends Activity {
                     {"qinghai", "青海衛視"}, {"xizang", "西藏衛視"}
             };
             for (String[] channel : channels) addLive(result, channel[0], channel[1], group);
-        } else if ("local".equals(group)) {
+        } else if (hasLegacy && "local".equals(group)) {
             String[][] channels = {
                     {"hrb-news", "哈爾濱新聞"}, {"hrb-movie", "哈爾濱影視"},
                     {"hebei-event", "河北活動"}, {"lanzhou-news", "蘭州新聞"},
@@ -867,20 +874,20 @@ public class MainActivity extends Activity {
         url.setSingleLine(true);
         url.setTextColor(Color.WHITE);
         url.setHintTextColor(TvUi.MUTED);
-        url.setHint("CK TV address");
+        url.setHint("舊版 CK TV 位址（直播選用）");
         url.setText(ApiClient.baseUrl(this));
         form.addView(url);
         EditText password = new EditText(this);
         password.setSingleLine(true);
         password.setTextColor(Color.WHITE);
         password.setHintTextColor(TvUi.MUTED);
-        password.setHint("Access password");
+        password.setHint("舊版服務密碼");
         password.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         password.setText(ApiClient.gatePassword(this));
         form.addView(password);
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("連線設定")
+                .setTitle("舊版服務設定（選用）")
                 .setView(form)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("儲存", null)

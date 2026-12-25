@@ -197,8 +197,10 @@ public class PlayerActivity extends Activity {
         String siteOrigin = resolved == null ? ApiClient.baseUrl(this) : resolved.origin;
         // Match the cross-origin request headers sent by CK TV's browser HLS player.
         Map<String, String> requestHeaders = new HashMap<>();
-        requestHeaders.put("Referer", siteOrigin + "/");
-        requestHeaders.put("Origin", siteOrigin);
+        if (!siteOrigin.isEmpty()) {
+            requestHeaders.put("Referer", siteOrigin + "/");
+            requestHeaders.put("Origin", siteOrigin);
+        }
         requestHeaders.put("Accept", "*/*");
         if (resolved != null && !resolved.authKey.isEmpty()
                 && !resolved.authValue.isEmpty() && !resolved.app.isEmpty()) {

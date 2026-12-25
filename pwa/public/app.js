@@ -2,7 +2,7 @@
 /* CKTV PWA - port of the Android TV client (MainActivity, DetailActivity, PlayerActivity,
    LibraryStore, ApiClient). Library data lives in localStorage with the same shapes as the app. */
 (() => {
-const DEFAULT_BASE = 'https://tv.chuankangkk.top';
+const OLD_BASE = 'https://tv.chuankangkk.top';
 const DEFAULT_PASS = 'cknb666';
 const HISTORY_LIMIT = 60;
 const PROGRESS_SAVE_MS = 5000;
@@ -79,7 +79,8 @@ function episodeUrl(episode) {
 /* ---------- settings + API ---------- */
 const settings = {
   get base() {
-    return (localStorage.getItem('cktv_base_url') || DEFAULT_BASE).trim().replace(/\/+$/, '');
+    const base = (localStorage.getItem('cktv_base_url') || '').trim().replace(/\/+$/, '');
+    return base.toLowerCase() === OLD_BASE ? '' : base;
   },
   get password() { return localStorage.getItem('cktv_gate_password') || DEFAULT_PASS; },
   // Optional remote gateway origin; empty means the origin that served this app.
@@ -90,8 +91,8 @@ const settings = {
     localStorage.setItem('cktv_gateway', gateway);
   },
   save(base, password) {
-    let normalized = str(base).trim().replace(/\/+$/, '') || DEFAULT_BASE;
-    if (!/^https?:\/\//i.test(normalized)) normalized = 'https://' + normalized;
+    let normalized = str(base).trim().replace(/\/+$/, '');
+    if (normalized && !/^https?:\/\//i.test(normalized)) normalized = 'https://' + normalized;
     localStorage.setItem('cktv_base_url', normalized);
     localStorage.setItem('cktv_gate_password', str(password).trim() || DEFAULT_PASS);
   },
@@ -131,10 +132,13 @@ const api = {
     return apiGet(`/api/douban/categories?kind=${kind}&category=${enc(selectedCategory)}&type=${enc(type)}&limit=20&start=${start}`)
       .then((json) => {
         const list = Array.isArray(json.list) ? json.list : [];
-        return { list, page, hasMore: list.length >= 20 };
+        return { list, page, hasMore: typeof json.hasMore === 'boolean' ? json.hasMore : list.length >= 20 };
       });
   },
-  search: (query) => apiGet(`/api/search?q=${enc(query)}&slim=0`).then((j) => (Array.isArray(j.results) ? j.results : [])),
+  search: (query) => apiGet(`/api/search?q=${enc(query)}&slim=0`).then((j) => {
+    if (Array.isArray(j.warnings) && j.warnings.length) console.warn('Search provider failures:', j.warnings);
+    return Array.isArray(j.results) ? j.results : [];
+  }),
   detail: (source, id) => (source === 'huangguo'
     ? apiGet(`/api/huangguo?action=detail&id=${enc(id)}`)
     : apiGet(`/api/detail?source=${enc(source)}&id=${enc(id)}`)),
@@ -464,7 +468,8 @@ function liveChannels(group) {
   const make = (id, title, source, sourceName, remarks) => norm({ id, title, source, source_name: sourceName, remarks });
   const live = (list) => list.map(([id, title]) => make(id, title, 'live', group, '直播頻道'));
   const groups = {
-    news: [['cctvplus1', 'CCTV+ 1'], ['cctvplus2', 'CCTV+ 2'], ['cgtn', 'CGTN 英語'], ['cgtn-doc', 'CGTN 紀錄'],
+    news: [...(settings.base ? [['cctvplus1', 'CCTV+ 1'], ['cctvplus2', 'CCTV+ 2']] : []),
+      ['cgtn', 'CGTN 英語'], ['cgtn-doc', 'CGTN 紀錄'],
       ['cgtn-es', 'CGTN 西語'], ['cgtn-fr', 'CGTN 法語'], ['cgtn-ar', 'CGTN 阿語'], ['cgtn-ru', 'CGTN 俄語']],
     cctv: [['cctv1', 'CCTV-1 綜合'], ['cctv2', 'CCTV-2 財經'], ['cctv3', 'CCTV-3 綜藝'], ['cctv4', 'CCTV-4 中文國際'],
       ['cctv5', 'CCTV-5 體育'], ['cctv5plus', 'CCTV-5+ 賽事'], ['cctv6', 'CCTV-6 電影'], ['cctv7', 'CCTV-7 國防軍事'],
@@ -481,7 +486,7 @@ function liveChannels(group) {
       ['lanzhou-tour', '蘭州文旅'], ['dongguan', '東莞綜合'], ['baicheng', '白城綜合'], ['bread', '麵包台'],
       ['abn', 'ABN 中文'], ['angel', '天使中文']],
   };
-  if (groups[group]) return live(groups[group]);
+  if (groups[group] && (group === 'news' || settings.base)) return live(groups[group]);
   if (group === 'platform') {
     return [['抖音直播', 'https://live.douyin.com/'], ['快手直播', 'https://live.kuaishou.com/'],
       ['嗶哩直播', 'https://live.bilibili.com/'], ['鬥魚', 'https://www.douyu.com/'], ['虎牙', 'https://www.huya.com/'],
@@ -493,7 +498,8 @@ function liveChannels(group) {
 function filterRow(label, options, selected, onSelect) {
   const strip = h('div', { class: 'strip' }, options.map(([text, value]) =>
     h('button', { class: value === selected ? 'on' : '', onclick: () => onSelect(value) }, text)));
-  home.filters.append(h('div', { class: 'filter' }, h('span', {}, toTraditional(label)), strip));
+  home.filters.append(h('div', { class: 'filter', 'data-filter': `${S.kind}:${label}` },
+    h('span', {}, toTraditional(label)), strip));
 }
 
 function changeSub(value) {
@@ -503,6 +509,8 @@ function changeSub(value) {
 }
 
 function renderFilters() {
+  const positions = new Map(Array.from(home.filters.querySelectorAll('.filter[data-filter]'),
+    (row) => [row.dataset.filter, row.querySelector('.strip').scrollLeft]));
   home.filters.replaceChildren();
   const k = S.kind;
   if (k === 'movie') {
@@ -519,7 +527,11 @@ function renderFilters() {
   } else if (k === 'adult') {
     const sources = S.adultSources.filter(Boolean).map((s) => [toTraditional(s.name || s.key), str(s.key)]);
     if (sources.length) {
-      filterRow('源站', sources, S.source, (v) => { S.source = v; S.sub = ''; S.page = 1; loadSpecial(1, 'adult'); });
+      filterRow('源站', sources, S.source, (v) => {
+        S.source = v; S.sub = ''; S.page = 1; S.adultCategories = [];
+        renderFilters();
+        loadSpecial(1, 'adult');
+      });
     }
     const cats = [['全部', '']].concat(S.adultCategories.filter(Boolean)
       .map((c) => [toTraditional(c.type_name || c.name), str(c.type_id !== undefined ? c.type_id : c.id)]));
@@ -528,8 +540,13 @@ function renderFilters() {
     const cats = S.huangguoCategories.filter(Boolean).map((c) => [toTraditional(c.name), str(c.id)]);
     if (cats.length) filterRow('分類', cats, S.sub, (v) => { S.sub = v; S.page = 1; renderFilters(); loadSpecial(1, 'huangguo'); });
   } else if (k === 'live') {
-    filterRow('頻道', [['新聞', 'news'], ['央視', 'cctv'], ['衛視', 'satellite'], ['地方', 'local'], ['平台', 'platform']],
-      S.liveGroup, loadLiveGroup);
+    const groups = [['新聞', 'news']];
+    if (settings.base) groups.push(['央視', 'cctv'], ['衛視', 'satellite'], ['地方', 'local']);
+    groups.push(['平台', 'platform']);
+    filterRow('頻道', groups, S.liveGroup, loadLiveGroup);
+  }
+  for (const row of home.filters.querySelectorAll('.filter[data-filter]')) {
+    if (positions.has(row.dataset.filter)) row.querySelector('.strip').scrollLeft = positions.get(row.dataset.filter);
   }
 }
 
@@ -612,12 +629,12 @@ function dialog(title, body, buttons) {
 }
 
 function showSettings() {
-  const url = h('input', { type: 'url', value: settings.base, placeholder: 'CK TV address', autocapitalize: 'off', autocorrect: 'off' });
-  const pass = h('input', { type: 'password', value: settings.password, placeholder: 'Access password', autocomplete: 'off' });
+  const url = h('input', { type: 'url', value: settings.base, placeholder: '舊版 CK TV 位址（直播選用）', autocapitalize: 'off', autocorrect: 'off' });
+  const pass = h('input', { type: 'password', value: settings.password, placeholder: '舊版服務密碼', autocomplete: 'off' });
   const gateway = h('input', { type: 'url', value: settings.gateway, placeholder: '留空 = 使用提供此 App 的伺服器', autocapitalize: 'off', autocorrect: 'off' });
   const file = h('input', { type: 'file', accept: 'application/json', hidden: true, onchange: () => importLibrary(file) });
   const body = h('div', {},
-    h('label', {}, 'CK TV 位址'), url, h('label', {}, '存取密碼'), pass,
+    h('label', {}, '舊版 CK TV 服務（選填）'), url, h('label', {}, '舊版服務密碼'), pass,
     h('label', {}, '閘道位址（選填，可指向遠端部署）'), gateway, h('hr'),
     h('label', {}, '收藏與播放記錄'),
     h('p', {}, '資料只存在此裝置。可匯出備份，或在另一個裝置匯入。'),
@@ -1083,7 +1100,7 @@ function openPlayer(opts) {
   }
 
   function needsProxyFirst(url) {
-    return url.startsWith(settings.base) || (location.protocol === 'https:' && /^http:/i.test(url));
+    return (settings.base && url.startsWith(settings.base)) || (location.protocol === 'https:' && /^http:/i.test(url));
   }
 
   async function searchFallbackSources() {

@@ -1,5 +1,7 @@
 'use strict';
 
+const { episodes } = require('./provider');
+
 // Historical CK TV provider endpoints, contacted directly by the gateway.
 const SOURCES = [
   ['zy91md', '91麻豆', 'https://91md.me/api.php/provide/vod'],
@@ -7,11 +9,9 @@ const SOURCES = [
   ['zy155', '155资源', 'https://155api.com/api.php/provide/vod'],
   ['aosika', '奥斯卡', 'https://aosikazy.com/api.php/provide/vod'],
   ['slzy', '森林资源', 'https://slapibf.com/api.php/provide/vod'],
-  ['souav', 'SouAV', 'https://api.souavzy.vip/api.php/provide/vod'],
   ['naixx', '奶香香', 'https://naixxzy.com/api.php/provide/vod'],
   ['apilj', '辣椒资源', 'https://apilj.com/api.php/provide/vod'],
   ['jkun', 'JKUN', 'https://jkunzyapi.com/api.php/provide/vod'],
-  ['fhapi9', '番号资源', 'https://fhapi9.com/api.php/provide/vod'],
   ['danaizi', '大奶子', 'https://apidanaizi.com/api.php/provide/vod'],
   ['thzy', '桃花资源', 'https://thzy1.me/api.php/provide/vod'],
   ['ckzy', 'CK伦理', 'https://ckzy.me/api.php/provide/vod'],
@@ -27,24 +27,6 @@ function provider(key) {
   const found = SOURCES.find((source) => source[0] === key);
   if (!found) throw new Error('Unknown adult catalog source');
   return found;
-}
-
-function episodes(raw) {
-  let best = [];
-  let score = -1;
-  for (const group of String(raw || '').split('$$$')) {
-    const values = group.split('#').map((part) => part.split('$').pop().trim())
-      .filter((url) => /^https?:\/\//i.test(url));
-    const hls = values.filter((url) => /\.m3u8(?:[?#]|$)/i.test(url));
-    const others = values.filter((url) => !/\.m3u8(?:[?#]|$)/i.test(url));
-    const chosen = hls.length > others.length ? hls : others.length ? others : hls;
-    const hlsCount = chosen === hls ? hls.length : 0;
-    if (hlsCount > score || (hlsCount === score && chosen.length > best.length)) {
-      best = chosen;
-      score = hlsCount;
-    }
-  }
-  return [...new Set(best)];
 }
 
 function item(raw, source) {
@@ -63,7 +45,13 @@ function createClient(fetchJson) {
   async function fetchProvider(source, params) {
     const url = new URL(source[2]);
     for (const [key, value] of Object.entries(params)) if (value) url.searchParams.set(key, String(value));
-    const data = await fetchJson(url.toString());
+    let data;
+    try {
+      data = await fetchJson(url.toString());
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new Error('Adult provider returned invalid JSON');
+      throw error;
+    }
     if (!data || !Array.isArray(data.list)) throw new Error('Adult provider returned an invalid response');
     return data;
   }

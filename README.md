@@ -1,15 +1,14 @@
 # CKTV Android TV
 
-CKTV Android TV is a native Java client for [CK TV](https://github.com/1837620622/ck_tv),
-designed for Android TV boxes and D-pad remotes. It presents CK TV catalogs in
-Traditional Chinese, opens playable provider details, and plays HLS streams
-with AndroidX Media3.
+CKTV Android TV is a native Java video client for Android TV boxes and D-pad
+remotes. It presents independent catalogs in Traditional Chinese, searches
+configured providers, and plays HLS streams with AndroidX Media3.
 
 ## Features
 
-- CK TV catalog sections: 電影、劇集、動漫、綜藝、紀錄片、番組、嗶哩、直播、18+專區、AI黃果
+- Catalog sections: 電影、劇集、動漫、綜藝、紀錄片、番組、嗶哩、直播、18+專區、AI黃果
 - Category, source, subcategory, and live-channel filters where available
-- Password/region gate integration for CK TV protected sections
+- Optional password/region gate integration for a legacy CK TV service
 - Remote-friendly catalog, filtering, paging, episode selection, and TV launcher entry
 - Adaptive poster cards and explicit vertical D-pad scrolling/focus
 - Poster downloads use bounded background work, size-limited image responses,
@@ -30,15 +29,22 @@ with AndroidX Media3.
 - Outside the 18+ section, if stream resolution or playback fails, the player
   searches for exact-title alternatives and tries the corresponding episode
   when available
-- CK TV poster image proxy with direct image fallback
+- Direct poster loading
 - Full-screen Media3 playback, HLS detection, request headers, playback diagnostics,
   automatic source failover, and remote-friendly controller behavior
-- Configurable CK TV base URL and access password
+- Optional legacy CK TV base URL and access password for live TV and older sources
 
-The default CK TV endpoint is `https://tv.chuankangkk.top`. The default gate
-password is `cknb666`; the app submits it only to the configured site's
-`/api/gate` endpoint when CK TV reports that authentication is required. Sites
-that return HTTP 404 for this endpoint are treated as having no access gate.
+The former default CK TV endpoint is no longer used. Settings now leaves the
+legacy service address empty; existing custom addresses are retained. Six CGTN
+channels use their direct live streams. Other live channels are hidden unless a
+legacy address is configured; those channels and saved items from sources
+other than the built-in providers still require a
+compatible legacy service. Its access password is submitted only to that
+service's `/api/gate` endpoint when authentication is required. Sites returning
+HTTP 404 for this endpoint are treated as having no access gate.
+General recommendations use Douban, Bangumi and Bilibili; searches and details
+use the historical bfzy, hongniu and ffzy providers directly. Those providers
+receive the requesting device's or PWA gateway's IP address and search terms.
 The 18+ section queries historical providers directly rather than using CK TV;
 on the PWA, requests are made by its gateway. Search is scoped to the selected
 provider, and CK TV alternative-source searches are disabled for these titles.
@@ -52,18 +58,20 @@ historical underage-label filter is metadata-based and does not verify content.
 ```mermaid
 flowchart TD
     Remote[TV remote / D-pad] --> Main[MainActivity]
-    Main --> Catalog[CK TV catalog, search, filters]
+    Main --> Catalog[Catalog, search, filters]
     Main --> Local[LibraryStore]
     Main --> Detail[DetailActivity]
     Detail --> Api[ApiClient]
     Detail --> Local
-    Api --> Gate[CK TV access gate]
-    Api --> CKAPI[CK TV catalog/detail/live APIs]
+    Api --> Metadata[Douban, Bangumi, Bilibili]
+    Api --> Providers[General video providers]
+    Api --> Adult[18+ providers]
+    Api --> Legacy[Optional legacy CK TV: live and older sources]
     Api --> HGS[Huangguo scraper]
     HGS --> Portal[huangguo1.com route portal]
     HGS --> HGSite[Huangguo site routes]
     Detail --> Poster[PosterLoader]
-    Poster --> ImageProxy[CK TV image proxy]
+    Poster --> Images[Provider images]
     Poster -->|hgimg: covers| HGS
     Detail --> Player[PlayerActivity]
     Player --> Media3[AndroidX Media3 / ExoPlayer]
@@ -80,7 +88,7 @@ sequenceDiagram
     actor User
     participant Main as MainActivity
     participant API as ApiClient
-    participant CK as CK TV APIs
+    participant CK as Metadata and video providers
     participant Detail as DetailActivity
     participant Store as LibraryStore
     participant Player as PlayerActivity / Media3
@@ -165,7 +173,8 @@ the PWA player automatically advances to the next episode when one ends.
 │   └── src/main/
 │       ├── AndroidManifest.xml
 │       ├── java/com/cktv/android/
-│       │   ├── ApiClient.java       # CK TV HTTP APIs, gate, cookies, parsing
+│       │   ├── ApiClient.java       # Provider dispatch and optional legacy gate
+│       │   ├── Catalog.java         # Independent metadata, search, and detail APIs
 │       │   ├── DetailActivity.java  # Title details, provider/episode selection
 │       │   ├── Huangguo.java        # AI黃果 scraper: portal routes, parsing, cover decryption
 │       │   ├── LibraryStore.java    # Favorites, history, preferred sources, progress
@@ -206,15 +215,15 @@ The script runs `clean`, `assembleDebug`, and `lintDebug`, then renames the
 debug APK using the app version:
 
 ```text
-app\build\outputs\apk\debug\CKTV-Android-TV-v2.6.1.apk
+app\build\outputs\apk\debug\CKTV-Android-TV-v2.7.0.apk
 ```
 
 Current app metadata:
 
 - App label: `CKTV Android TV`
 - Application ID: `com.cktv.android`
-- Version name: `2.6.1`
-- Version code: `22`
+- Version name: `2.7.0`
+- Version code: `23`
 - Minimum Android API: `24`
 - Target / compile SDK: `35`
 
@@ -225,8 +234,8 @@ than committing signing credentials to the project.
 ## Playback and history behavior
 
 - Selecting an episode opens the full-screen player.
-- HLS URLs are explicitly routed to Media3's HLS implementation. Requests use
-  CK TV `Origin`/`Referer` headers.
+- HLS URLs are explicitly routed to Media3's HLS implementation. Legacy
+  service headers are used only when a legacy address is configured.
 - If playback fails, the app tries other matching-title providers when their
   episode list is available. For a previously successful provider, the app
   starts with its cached episodes and only searches when that source fails.
@@ -241,9 +250,9 @@ than committing signing credentials to the project.
 
 ## Settings and privacy
 
-The CK TV base URL and access password can be changed in the app's Settings.
-The password is sent to that configured CK TV instance's gate endpoint only
-when its gate flow requests authentication. Favorites, history, source
+An optional legacy CK TV base URL and access password can be set in Settings.
+The password is sent to that configured service's gate endpoint only when its
+gate flow requests authentication. Favorites, history, source
 preferences, and playback progress are stored locally with Android
 `SharedPreferences`.
 
@@ -253,6 +262,5 @@ The [pwa/](pwa/) folder contains an installable, offline-capable web port with t
 
 ## License and upstream
 
-This Android app consumes the public CK TV APIs and playback endpoints. The
-upstream CK TV project is [1837620622/ck_tv](https://github.com/1837620622/ck_tv);
-consult that project for its license, service terms, and API behavior.
+This project was originally built for [CK TV](https://github.com/1837620622/ck_tv).
+Consult each provider's terms and applicable laws before using its services.

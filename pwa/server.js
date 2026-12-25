@@ -1,7 +1,5 @@
 'use strict';
-// Zero-dependency static server + CK TV gateway for the CKTV PWA.
-// Browsers cannot call tv.chuankangkk.top directly (no CORS headers), so /api/*,
-// /site/* and /stream* are relayed here, handling the CK TV access gate like the Android app.
+// Zero-dependency static server and provider gateway for the CKTV PWA.
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
@@ -12,12 +10,13 @@ const net = require('net');
 const { Readable } = require('stream');
 const { createClient: createHuangguo, MEDIA_PATH, IMAGE_PATH } = require('./huangguo');
 const { createClient: createAdult, PREFIX: ADULT_PREFIX } = require('./adult');
+const { createClient: createCatalog } = require('./catalog');
 
 const ROOT = path.join(__dirname, 'public');
 const CERT_DIR = path.join(__dirname, 'certs');
 const PORT = Number(process.env.PORT || 8080);
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);
-const DEFAULT_BASE = process.env.CKTV_BASE || 'https://tv.chuankangkk.top';
+const DEFAULT_BASE = process.env.CKTV_BASE || '';
 const DEFAULT_PASS = process.env.CKTV_PASSWORD || 'cknb666';
 const UA = 'CKTV-Android/1.0';
 const BROWSER_UA = 'Mozilla/5.0 (Linux; Android TV) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36';
@@ -65,6 +64,7 @@ async function assertPublicUrl(raw) {
 
 function normalizeBase(value) {
   let base = String(value || DEFAULT_BASE).trim().replace(/\/+$/, '');
+  if (!base) return '';
   if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
   return base;
 }
@@ -163,6 +163,7 @@ async function relay(req, res, url, upstreamPath) {
       params.get('page'), action === 'search' ? params.get('q') : ''));
   }
   const { base, password } = clientContext(req, url);
+  if (!base) throw httpError(400, 'Configure an optional legacy CK TV service for this feature.');
   const query = params.toString();
   const target = base + upstreamPath + (query ? '?' + query : '');
   const request = () => safeFetch(target, {
@@ -231,6 +232,28 @@ const adult = createAdult(async (target) => {
   return response.json();
 });
 
+const catalog = createCatalog(async (target, headers = {}, options = {}) => {
+  const response = await safeFetch(target, {
+    method: options.method, body: options.body,
+    headers: { 'User-Agent': BROWSER_UA, Accept: 'application/json', ...headers,
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    timeout: 15000,
+  });
+  if (!response.ok) throw httpError(502, `Catalog provider returned HTTP ${response.status}`);
+  return response.json();
+});
+
+async function catalogApi(res, url) {
+  const p = url.searchParams;
+  const page = Math.max(1, Number.parseInt(p.get('page'), 10) || 1);
+  if (url.pathname === '/api/live') return sendJson(res, 200, catalog.live(p.get('id')));
+  if (url.pathname === '/api/search') return sendJson(res, 200, await catalog.search(p.get('q')));
+  if (url.pathname === '/api/detail') return sendJson(res, 200, await catalog.detail(p.get('source'), p.get('id')));
+  if (url.pathname === '/api/catalog') return sendJson(res, 200, await catalog.catalog(p.get('engine'), page));
+  const start = Math.max(0, Number.parseInt(p.get('start'), 10) || 0);
+  return sendJson(res, 200, await catalog.douban(p.get('kind'), p.get('category'), p.get('type'), start, 20));
+}
+
 async function huangguoApi(res, url) {
   const param = (name) => url.searchParams.get(name) || '';
   if (url.pathname === IMAGE_PATH) {
@@ -259,11 +282,12 @@ async function stream(req, res, url) {
   const target = url.searchParams.get('url');
   if (!target) throw httpError(400, 'Missing url');
   const { base } = clientContext(req, url);
-  const headers = { 'User-Agent': BROWSER_UA, Referer: base + '/', Origin: base, Accept: '*/*' };
-  if (req.headers.range) headers.Range = req.headers.range;
   const targetUrl = await assertPublicUrl(target);
-  if (targetUrl.origin === new URL(base).origin) await ensureGate(base, clientContext(req, url).password);
-  const upstream = await safeFetch(target, { headers, timeout: 30000 }, base);
+  const origin = base || targetUrl.origin;
+  const headers = { 'User-Agent': BROWSER_UA, Referer: origin + '/', Origin: origin, Accept: '*/*' };
+  if (req.headers.range) headers.Range = req.headers.range;
+  if (base && targetUrl.origin === new URL(base).origin) await ensureGate(base, clientContext(req, url).password);
+  const upstream = await safeFetch(target, { headers, timeout: 30000 }, base || null);
   const type = upstream.headers.get('content-type') || '';
   const isPlaylist = /mpegurl/i.test(type) || /\.m3u8(\?|$)/i.test(target);
   if (isPlaylist) {
@@ -362,6 +386,11 @@ async function handler(req, res) {
     if (url.pathname === '/api/huangguo' || url.pathname.startsWith('/api/huangguo/')) return await huangguoApi(res, url);
     if (url.pathname === '/api/detail' && (url.searchParams.get('source') || '').startsWith(ADULT_PREFIX)) {
       return sendJson(res, 200, await adult.detail(url.searchParams.get('source'), url.searchParams.get('id')));
+    }
+    if (url.pathname === '/api/search' || url.pathname === '/api/catalog' || url.pathname === '/api/douban/categories'
+        || (url.pathname === '/api/live' && catalog.hasLive(url.searchParams.get('id')))
+        || (url.pathname === '/api/detail' && catalog.hasSource(url.searchParams.get('source')))) {
+      return await catalogApi(res, url);
     }
     if (url.pathname.startsWith('/api/')) return await relay(req, res, url, url.pathname);
     if (url.pathname.startsWith('/site/')) return await relay(req, res, url, url.pathname.slice(5));
